@@ -5,7 +5,7 @@ lflags=`gsl-config --libs`
 iflags=`gsl-config --cflags`
 
 # Lists of files to be built
-local_objs = mesh.o mesh_io.o pre_comps.o curvy_triangle.o trapezoid.o
+local_objs = mesh.o mesh_io.o pre_comps.o curvy_triangle.o trapezoid.o quadrature.o
 crumple_objs = rk4.o mesh_en.o common.o ext_potential.o p_grid.o deformation.o
 objs = $(local_objs) $(crumple_objs)
 
