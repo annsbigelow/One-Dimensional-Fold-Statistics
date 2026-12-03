@@ -36,12 +36,12 @@ void trapezoid::solve_fixed_linear(double duration,int steps,bool output) {
     mat_assemble(dt);
 
     // Perform integration steps
-    if(output) print_step();
+    if(output) print_step(0,0,q);
     for(int i=0;i<steps;i++) {
         if(linear) fixed_step_linear(dt);
         else fixed_Newton_step(dt);
-        if(output) print_step();
-        printf("Outputted solution at time %g.\n",t);
+        if(output) print_step(i+1,t,q);
+      //  printf("Outputted solution at time %g.\n",t);
     }
 }
 
@@ -56,12 +56,12 @@ void trapezoid::fixed_step_linear(double dt) {
 }
 
 /** Prints the current state of the solution. */
-void trapezoid::print_step() {
+void trapezoid::print_step(int fr,double t_,double *in) {
     for(int i=0;i<dof;i++) printf(" %g",q[i]);
     puts("");
 }
 
 void trapezoid::fixed_Newton_step(double dt) {
     // TODO : implement the Newton step.
-    printf("Hello!\n");
+    printf("fixed_Newton_step() hasn't been programmed yet.\n");
 }

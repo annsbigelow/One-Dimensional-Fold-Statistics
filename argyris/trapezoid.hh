@@ -35,7 +35,7 @@ class trapezoid {
         virtual void mat_assemble(double dt) = 0;
         void fixed_step_linear(double dt);
         void fixed_Newton_step(double dt);
-        virtual void print_step();
+        virtual void print_step(int fr,double t_,double *in);
         virtual void FF(double dt,double *in,double *out) = 0;
 };
 

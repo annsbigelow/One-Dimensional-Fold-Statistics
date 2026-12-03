@@ -1,6 +1,5 @@
 #include <cstdio>
 #include <cstdlib>
-#include <cmath>
 #include <omp.h>
 
 #include "mesh.hh"
@@ -10,7 +9,7 @@ int main() {
 	bool fix_boundary=true;
 	float s=.8; int nx=7;
 	char buf[50], buf1[50];
-	bool r_all_dofs=false, wr_all_dofs=true;
+	bool r_all_dofs=false, wr_all_dofs=false;
 	const double K=.05,drag=.02,kb=.001;
 	printf("The side length of the coarse mesh is set to %f "
 			"and the number of nodes in one direction is %d.\n",s,nx);
@@ -28,9 +27,10 @@ int main() {
 	double wx, wy, wz;
 	mp.centralize(wx, wy, wz);
 
+    mp.np=6; mp.output_refined=true;
+
 	// Setup the output directory and allocate memory for integrator.
 	// Build FEM matrices.
-	mp.output_refined=false;
 	mp.setup_output_dir("trap_test.odr");
 	double start_time = omp_get_wtime();
 	mp.setup_springs(); mp.setup_fem(); mp.build_matrices();
@@ -41,7 +41,8 @@ int main() {
 	//mp.mesh_print_last_step(); // Switch on/off to observe initial displacement
 
 	// Solve!
-    double t=100; int steps=200;
+    printf("Before solve happens, Adof2=%d.\n",mp.Adof2);
+    double t=50; int steps=150;
     printf("The fixed timestep is equal to %g.\n",t/steps);
     mp.solve_fixed_linear(t,steps,true); 
 

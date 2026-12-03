@@ -324,14 +324,16 @@ class mesh_trap : public mesh, public trapezoid {
     public: 
         mesh_trap(mesh_param &mp,const char* filename) : mesh(mp,filename), trapezoid() {
             allocate(Adof,pts);
-
         }
         mesh_trap(mesh_param &mp,const char* f_topo,const char* f_pts) : mesh(mp,f_topo,f_pts), 
                     trapezoid() {
             allocate(Adof,pts);
         }
         virtual void FF(double dt,double *in,double *out) {mesh_FF(dt,in,out);}
-        virtual void print_step() {mesh_print_last_step();}
+        virtual void print_step(int fr,double t_,double *in) {
+            if(output_refined) mesh_print_dense_del(fr,t_,in);
+            else mesh_print_dense(fr,t_,in);
+        }
         virtual void mat_assemble(double dt) {mesh_mat_assemble(dt);}
 };
 

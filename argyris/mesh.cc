@@ -164,9 +164,10 @@ void mesh::setup_fem_matrices() {
 	// Build the mass matrix and global stiffness matrix
 	assemble_M();
 	assemble_K();
-	// Enforce essential/Dirichlet boundary conditions
-	set_zero_DOF(M_sp);
+
 	if(!implicit) {
+		// Enforce essential/Dirichlet boundary conditions
+		set_zero_DOF(M_sp);
 		Asolver.analyzePattern(M_sp);
 		Asolver.factorize(M_sp);
 		if (Asolver.info()!=Eigen::Success) {
@@ -175,6 +176,7 @@ void mesh::setup_fem_matrices() {
 		}
 		printf("Mass matrix factorized successfully.\n");
 	}
+
 	//stability_diagnostic();
 }
 
@@ -230,9 +232,14 @@ void mesh::assemble_M() {
 /** Sets boundary conditions in the matrix involved in the time-integration linear solve. */
 // TODO : Add the capability to check the scale of entries in the matrix to determine the 
 //		the appropriate diagonal element in a boundary row/column.
-void mesh::set_zero_DOF(Eigen::SparseMatrix<double, Eigen::RowMajor> &Mat) { // TODO: This is slow!!
+void mesh::set_zero_DOF(Eigen::SparseMatrix<double, Eigen::RowMajor> &Mat) {
+	bool boundary_DOF[Adof2];
+	for(int i=0;i<Adof2;i++) boundary_DOF[i]=false;
+	int tol=1e-12, i;
+	
+	// First, mark the boundary degrees of freedom
 	int *edp=eom;
-	for(int i=0;i<n;i++) {
+	for(i=0;i<n;i++) {
         while(edp<eo[i+1]) { // Boundary edges
 			if(ncn[i]&bflag && ncn[*edp]&bflag) {
 				double  *v1=xyz+3*i, x1=*v1, y1=v1[1],
@@ -241,43 +248,42 @@ void mesh::set_zero_DOF(Eigen::SparseMatrix<double, Eigen::RowMajor> &Mat) { // 
 				double dx=x2-x1, dy=y2-y1;
 				int l=edge_lookup(i,*edp);
 				// Determine whether we're parallel to x- or y-axis
-				if(dx==0) {
+				if(std::abs(dx)<tol) {
 					for(int k=0;k<6;k++) if(k!=3) { // Don't include xx-derivative!
 						int ii=6*i+k, ij=6*(*edp)+k;
-						for (int j=0;j<Mat.cols();++j) {
-							// Zero out the row for both edge endpoints
-							Mat.coeffRef(ii,j)=0.;
-							Mat.coeffRef(ij,j)=0.;
-							// Zero out the column
-							Mat.coeffRef(j,ii)=0.;
-							Mat.coeffRef(j,ij)=0.;
-						}
-						Mat.coeffRef(ii,ii)=1.; Mat.coeffRef(ij,ij)=1.; 
+						boundary_DOF[ii]=true;
+						boundary_DOF[ij]=true;
 					}
 				}
-				else if(dy==0) {
+				else if(std::abs(dy)<tol) {
 					for(int k=0;k<5;k++) { // Don't include yy-derivative!
 						int ii=6*i+k, ij=6*(*edp)+k;
-						for (int j=0;j<Mat.cols();++j) {
-							// Zero out the row for both edge endpoints
-							Mat.coeffRef(ii,j)=0.;
-							Mat.coeffRef(ij,j)=0.;
-							// Zero out the column
-							Mat.coeffRef(j,ii)=0.;
-							Mat.coeffRef(j,ij)=0.;
-						}
-						Mat.coeffRef(ii,ii)=1.; Mat.coeffRef(ij,ij)=1.; 
+						boundary_DOF[ii]=true;
+						boundary_DOF[ij]=true;
 					}
 				}
-				int edi=6*n+l;
-				for (int j=0;j<Mat.cols();++j) {
-					Mat.coeffRef(edi,j)=0.; Mat.coeffRef(j,edi)=0.;
-				}
-				Mat.coeffRef(edi,edi)=1.;
+				boundary_DOF[6*n+l]=true;
 			}
 			edp++;
 		}
 	}
+	
+	// Next, zero out the rows/cols of Mat. Take advantage of Eigen's sparse structure.
+	for(i=0;i<Mat.outerSize();++i) {
+		// Iterate through nonzero entries
+		for(Eigen::SparseMatrix<double,Eigen::RowMajor>::InnerIterator it(Mat,i);
+				it; ++it) {
+			if (boundary_DOF[it.row()] || boundary_DOF[it.col()])
+				it.valueRef() = 0.0;
+		}
+	}
+	// Set diagonal elements to 1
+	for(i=0;i<Mat.rows();i++) if(boundary_DOF[i]) {
+		Mat.coeffRef(i,i)=1.0;
+	}
+	// Remove zeros to avoid skewing sparse density calculation
+	Mat.prune(0.0);
+
 	printf("Set boundary conditions.\n");
 }
 
@@ -831,17 +837,23 @@ void mesh::mesh_ff(double t_,double *in,double *out) {
 /** Defines the LHS matrix involved in the solve for the implicit linear trapezoid solver. */
 void mesh::mesh_mat_assemble(double dt) {
 	double m=dt/2;
+
 	// Define the matrix for the linear solve
 	Eigen::SparseMatrix<double,Eigen::RowMajor> A(Adof2,Adof2);
 	Eigen::SparseMatrix<double,Eigen::RowMajor> I(Adof2,Adof2);
 	I.setIdentity();
+
 	A = (2/dt)*M_sp + drag*I + m*K_sp;
-	// Set boundary conditions in the matrix
-	set_zero_DOF(A);
 	// Check that A is sparse enough to continue.
 	double density = static_cast<double>(A.nonZeros()) / A.size();
-	if (density > 0.05) {
-		printf("The implicit solver matrix sparsity is equal to %g.\n",density);
+	printf("The implicit solver matrix density is equal to %g before set_zero.\n",
+			density);
+	// Set boundary conditions in the matrix
+	set_zero_DOF(A);
+	printf("The implicit solver matrix density is equal to %g.\n",density);
+	if (density > 0.3) {
+		printf("Error here: A is way too dense.\n");
+		exit(1);
 	}
 
 	// Factorize sparse matrix using the LLT Cholesky factorization
