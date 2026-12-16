@@ -1,0 +1,138 @@
+# CLAUDE.md
+
+Notes for Claude / future agents working in this repo. Findings below are from a review
+on 2026-12-16 at commit `458200e` (branch `claude`). Line numbers may drift; search by
+function name.
+
+## Workflow
+
+- Work on the `claude` branch (main branch is `master`). Commit only when asked.
+- Active development is in `argyris/`. Planned direction: extend the Argyris plate model
+  from a scalar out-of-plane displacement to a full 3D sheet simulation. The user will
+  supply notes on the weak form and the FE discretization — follow those rather than
+  inventing the formulation.
+- The user is fixing bugs incrementally; don't fix things beyond what was asked without
+  checking first.
+
+## Repo layout
+
+| Path | What it is |
+|---|---|
+| `1dfolds.cpp`, `declarations.h`, `definitions.cpp` | 1D random folding statistics (`folds_stats`): fold a segment, bin layer density, crease-count growth. Output → `.txt data/`, plotted by `Matlab Plotting Code/`. |
+| `2d_folds/` | 2D flat folding of polygonal facets (Voro++ cells + orthogonal transforms). Drivers `flatfold_gen`, `flatfold_scale`. |
+| `crumple/` | Older mass–spring crumpled-sheet code, adaptive RK4 (`rk4.cc`), mesh generators (`sheet_gen`, `sph_gen`), POV-Ray output. Several files are compiled into `argyris/libcrump.a`. |
+| `argyris/` | **Current work.** C¹ Argyris-triangle FEM for a plate (biharmonic) with drag. |
+| `chr_examples/` | Small examples from a collaborator. |
+
+## Building and running argyris
+
+```sh
+cd argyris
+make argyris_trap_test sheet_gen      # Makefile includes ../config/config.mk.mac
+./argyris_trap_test                    # ~0.7 s; writes trap_test.odr/ (topo + pts.N frames)
+```
+
+- Toolchain: `g++-mp-15` (MacPorts), GSL, Voro++ (`/usr/local/include/voro++`), Eigen
+  (`/usr/local/include/eigen`). Flags in `config/config.mk.mac` (has uncommitted local edits).
+- Drivers shell out to `./sheet_gen rec48 <s> <nx> <ny>` to generate `sh48_<nx>x<ny>.bin`,
+  so run them from `argyris/`.
+- `argyris_test` = explicit RK4 (`mesh_rk4`, `mesh_ff`); `argyris_trap_test` = implicit
+  trapezoid (`mesh_trap`, `mesh_mat_assemble` + `mesh_FF`).
+
+## argyris data model (key facts)
+
+- DOFs: `Adof2 = 6*n + ns`. Per vertex `i`: `pts[6i+0..5] = w, w_x, w_y, w_xx, w_xy, w_yy`;
+  per edge `l`: `pts[6n+l]` = normal derivative along the global normal `normals[2l..2l+1]`.
+  State vector `pts` has length `Adof = 2*Adof2`; velocities are `vel = pts + Adof2`.
+- `xyz` holds reference (x,y,z) node coordinates; `pts[6i]` is the displacement w.
+- Triangles: iterate `for Ti<n: while(top<to[Ti+1]) {...; top+=5;}`. Each entry is
+  `{v1, v2, e01, e12, e20}`; code uses `v={Ti,top[0],top[1]}`, `ed={top[2],top[4],top[3]}`.
+- `C_glob[441*tri + ...]`: per-triangle 21×21 change of basis (`buildC`). `signs[18+i]`
+  flips edge DOFs when the local normal opposes the global one.
+- Boundary nodes have `ncn[i] & bflag` set. Clamped BC: on an edge parallel to the y-axis
+  clamp all vertex DOFs except `w_xx` (k=3); parallel to the x-axis clamp all except
+  `w_yy` (k=5); always clamp the edge normal DOF.
+- Trapezoid scheme (linear): `A = (2/dt)M + drag·I + (dt/2)K`,
+  `A·dv = −2Kq − dt·K·v − 2·drag·v`, `dq = dt·v + (dt/2)·dv`.
+  Damping is `drag·I` (not `drag·M`) in both explicit and implicit solvers.
+
+## Verification approach
+
+The movies "look right" even when the physics is off, so check quantitatively.
+`E = ½ vᵀMv + ½ qᵀKq` (unmodified M, K) must be non-increasing every step with drag > 0
+under a correct trapezoid step. A harness that subclasses `mesh_trap` and overrides the
+virtual `mat_assemble` / `FF` lets you compare variants without editing the library
+(link against `argyris/libcrump.a`, `-I argyris`). Results with the setup of
+`argyris_trap_test` (s=0.8, nx=7, t=50, 150 steps):
+
+| Variant | boundary DOFs clamped | steps where E rose | center w at t=50 |
+|---|---|---|---|
+| as shipped | 24 / 148 | 5 | −0.969 |
+| fix bug 1 | 148 / 148 | 5 | −0.970 |
+| fix bugs 1+2 | 148 / 148 | 0 | −1.052 |
+
+## Known bugs (none fixed yet as of this writing)
+
+Update this list as items are fixed.
+
+### A. Physics / numerics (affect argyris_trap_test results)
+1. `mesh::set_zero_DOF`: `int tol=1e-12` truncates to 0, so `abs(dx)<tol` never holds;
+   only edge-normal DOFs get clamped. Make it `double`.
+2. `mesh::mesh_FF`: RHS is `−(dt+2)Kq − 2·drag·v`; should be `−2Kq − dt·K·v − 2·drag·v`.
+3. `mesh::Gauss_displacement`: initial Gaussian is ≈0.36 at the boundary, inconsistent with
+   zero clamped BCs (comment claims otherwise).
+4. Boundary detection is duplicated in `mesh_ff`, `mesh_FF` (×2) using exact `dx==0`, vs.
+   tolerance in `set_zero_DOF`. Replace with one cached boundary mask.
+5. `mesh::centralize`: zeroes `pts` (wipes `r_all_dofs` input and original z), and
+   subtracts `sz` from edge normal-derivative DOFs.
+6. `mesh::mesh_ff` writes into its input `in` (zeroes boundary velocities).
+
+### B. Quadrature path (`quadrature=true` only)
+7. `mesh::laplace` (quadrature.cc) uses columns of `The_inv` instead of rows (transpose).
+8. `assembleM_quad` / `assembleK_quad` don't apply `signs[]` (marked TODO).
+9. `setup_quad_matrices`: `xi`, `w` point to stack arrays (dangle after return).
+10. `assembleK_quad`: dense Adof2² symmetry check + LLT of K before BCs (K is singular →
+    likely `exit(1)`); unqualified `abs(double)`.
+
+### C. Memory / crashes / utilities
+11. `~mesh` deletes `eo`, `eom`, `normals`, `C_glob` even if `setup_springs()` never ran
+    (crashes `unpack`).
+12. `~mesh` frees `to`/`tom` only if `bsheet_model` (always false in argyris) → leak.
+13. `~mesh` frees `rng` if `shrink`, but the filename constructor never allocates it.
+14. `trapezoid`: default ctor leaves `q`, `dq` uninitialized; `trapezoid(int,bool)` sets
+    `i_alloc=true` without allocating `q`.
+15. `mesh::output_topology` (refined): `mesh_param(K,drag,false,false,false)` resolves to
+    the 5-double repulsion constructor; `mp_deluxe` leaked; depends on cwd `./sheet_gen`.
+16. `draw_48mesh_gnuplot_curvy` / `_deluxe` call `setup_springs()` again → leaks.
+17. `unpack.cc`: missing `break` after `case 6`.
+18. `eval_spread_check.cc`: calls `assemble_K()` without `build_matrices()` (K_sp is 0×0).
+19. `mesh.hh` `edge_diagnostic(const char*)` calls `output_positions` instead.
+20. `draw_cylinders_pov` / `cyl_print` use `pts[6i+1], pts[6i+2]` (derivatives) as y, z.
+21. `print_triangle_table`: `top+=2` should be `top+=5`.
+22. `linear_gradient`: leaks `seen`.
+23. `mesh_print_dense_del` / `get_dvals` / `calculate_q` ignore `in` and read `pts` → RK4
+    dense-output frames are the pre-step state (fine for trapezoid, where `in==pts`).
+24. Large stack VLAs: `bigL[ntri][21][21]` (check_dofs; overflows ~2400 triangles),
+    `out[8n+ns]` (check_kernel_K), `boundary_DOF[Adof2]`.
+25. `mesh_print_dense_del`, `output_topology` assume a square mesh (`nx = sqrt(n)`).
+
+### D. Minor
+26. `trapezoid::fixed_Newton_step` is a stub (only prints).
+27. `mesh_mat_assemble` prints pre-BC density as the post-BC value.
+28. `signs[]` stored as `float`; `s=.8` passed as `float` for `sed`.
+29. Shadowed locals (`ed`, `B`, `k`, `l`), unused params.
+30. `stability_diagnostic` writes `Mass matrix.csv` / `Stiffness matrix.csv` to cwd.
+31. `prune(0.0)` in BC application could drop structural zeros (latent).
+
+### Outside argyris
+- `crumple/Makefile` (uncommitted edit) includes `../config.mk.mac`, which doesn't exist.
+- `1dfolds_mt.cpp` calls `segdens(n)` with the wrong signature; `declarations.h` uses
+  `string`/`vector` without `std::`.
+- `definitions.cpp`: `altFold()` leaks `dirvec` (delete after return); `logavg()` resets
+  `cavg[i]=0` on zero creases, discarding the accumulated sum; `log_fixedn()` writes
+  `logc[n-1]` where `logc[i]` was likely intended.
+- `crumple/rk4.cc` reviewed: no bugs found.
+
+## Suggested fix order
+1, 2, 4 together (single boundary-mask helper + corrected RHS), verified with the energy
+check above; then 3 and 5 (they matter for the 3D extension); then C (11–22).
