@@ -51,7 +51,9 @@ make argyris_trap_test sheet_gen      # Makefile includes ../config/config.mk.ma
   flips edge DOFs when the local normal opposes the global one.
 - Boundary nodes have `ncn[i] & bflag` set. Clamped BC: on an edge parallel to the y-axis
   clamp all vertex DOFs except `w_xx` (k=3); parallel to the x-axis clamp all except
-  `w_yy` (k=5); always clamp the edge normal DOF.
+  `w_yy` (k=5); always clamp the edge normal DOF. The clamped DOFs are computed once in
+  `setup_boundary()` → `bnd_mask` (per-DOF flag) and `bnd_dofs` (index list); use those
+  rather than re-deriving the boundary. Only active when `fix_boundary` is true.
 - Trapezoid scheme (linear): `A = (2/dt)M + drag·I + (dt/2)K`,
   `A·dv = −2Kq − dt·K·v − 2·drag·v`, `dq = dt·v + (dt/2)·dv`.
   Damping is `drag·I` (not `drag·M`) in both explicit and implicit solvers.
@@ -63,7 +65,8 @@ The movies "look right" even when the physics is off, so check quantitatively.
 under a correct trapezoid step. A harness that subclasses `mesh_trap` and overrides the
 virtual `mat_assemble` / `FF` lets you compare variants without editing the library
 (link against `argyris/libcrump.a`, `-I argyris`). Results with the setup of
-`argyris_trap_test` (s=0.8, nx=7, t=50, 150 steps):
+`argyris_trap_test` (s=0.8, nx=7, t=50, 150 steps), using the old Gaussian initial
+condition:
 
 | Variant | boundary DOFs clamped | steps where E rose | center w at t=50 |
 |---|---|---|---|
@@ -71,18 +74,35 @@ virtual `mat_assemble` / `FF` lets you compare variants without editing the libr
 | fix bug 1 | 148 / 148 | 5 | −0.970 |
 | fix bugs 1+2 | 148 / 148 | 0 | −1.052 |
 
-## Known bugs (none fixed yet as of this writing)
+With `clamped_bump(-2)` (current drivers): E0 = 0.0185767, E(t=50) = 0.00426404,
+no energy increases, center w = −0.7765 at t=50.
+
+## Known bugs
 
 Update this list as items are fixed.
 
 ### A. Physics / numerics (affect argyris_trap_test results)
-1. `mesh::set_zero_DOF`: `int tol=1e-12` truncates to 0, so `abs(dx)<tol` never holds;
-   only edge-normal DOFs get clamped. Make it `double`.
-2. `mesh::mesh_FF`: RHS is `−(dt+2)Kq − 2·drag·v`; should be `−2Kq − dt·K·v − 2·drag·v`.
-3. `mesh::Gauss_displacement`: initial Gaussian is ≈0.36 at the boundary, inconsistent with
-   zero clamped BCs (comment claims otherwise).
-4. Boundary detection is duplicated in `mesh_ff`, `mesh_FF` (×2) using exact `dx==0`, vs.
-   tolerance in `set_zero_DOF`. Replace with one cached boundary mask.
+1. **FIXED (2026-12-17)** `mesh::set_zero_DOF`: `int tol=1e-12` truncated to 0, so only
+   edge-normal DOFs were clamped. Now `double tol`. All 148 boundary DOFs are clamped.
+2. **FIXED (2026-12-17)** `mesh::mesh_FF`: RHS was `−(dt+2)Kq − 2·drag·v`; now
+   `−2Kq − dt·K·v − 2·drag·v`. Energy check after fixes 1+2: E decreases every step,
+   center w = −1.05166 at t=50 (matches the reference variant in the table above).
+3. **FIXED (2026-12-17)** `mesh::Gauss_displacement` is ≈0.36 at the boundary, so it is
+   inconsistent with clamped BCs. Added `mesh::clamped_bump(amp)`:
+   `w = amp(1−x²/Lx²)²(1−y²/Ly²)²` (Lx, Ly from mesh extent; call after `centralize()`
+   and `setup_fem()`). Both drivers now use `clamped_bump(-2)`; `Gauss_displacement` kept
+   with a corrected comment. Verified: clamped DOFs ≈1e-15; ½qᵀKq converges to the exact
+   ½κ∫(Δw)² (rel. err 4e-5, 1e-7, 5e-9 at nx=7, 13, 25), which also validates the
+   edge-normal DOFs and signs.
+4. **FIXED (2026-12-17)** Boundary detection was duplicated in `set_zero_DOF`, `mesh_ff`,
+   `mesh_FF` (×2). Now computed once by `mesh::setup_boundary()` (called at the end of
+   `setup_fem()`) into `bnd_mask` / `bnd_dofs`; the four users read those. Changes:
+   boundary edges are now edges in exactly one triangle (was: both endpoints flagged with
+   `bflag`); `fix_boundary=false` now clamps nothing (the flag was previously ignored);
+   `set_zero_DOF` exits if called before `setup_fem()`. Non-axis-aligned boundary edges
+   are documented (comment only) as clamping just the edge DOF. Verified: masks identical
+   to the old rule at nx=7/13/25 (148/292/580); all 151 `argyris_trap_test` frames
+   byte-identical to the pre-change run; `argyris_test` (explicit, ~87 s) runs.
 5. `mesh::centralize`: zeroes `pts` (wipes `r_all_dofs` input and original z), and
    subtracts `sz` from edge normal-derivative DOFs.
 6. `mesh::mesh_ff` writes into its input `in` (zeroes boundary velocities).
@@ -113,7 +133,7 @@ Update this list as items are fixed.
 23. `mesh_print_dense_del` / `get_dvals` / `calculate_q` ignore `in` and read `pts` → RK4
     dense-output frames are the pre-step state (fine for trapezoid, where `in==pts`).
 24. Large stack VLAs: `bigL[ntri][21][21]` (check_dofs; overflows ~2400 triangles),
-    `out[8n+ns]` (check_kernel_K), `boundary_DOF[Adof2]`.
+    `out[8n+ns]` (check_kernel_K). (`boundary_DOF[Adof2]` removed with the bug 4 fix.)
 25. `mesh_print_dense_del`, `output_topology` assume a square mesh (`nx = sqrt(n)`).
 
 ### D. Minor
