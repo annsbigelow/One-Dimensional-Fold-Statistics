@@ -43,8 +43,11 @@ void mesh::read_positions(FILE *fp) {
     // Set up the memory for the integration routines
     pts=new double[Adof];vel=pts+Adof2;
 
-	// Read in the points and set velocities to zero
+	// Read in the points and set velocities to zero. The reference sheet is
+	// flat (xyz holds 2D reference coordinates with z=0), and pts holds the
+	// Argyris DOFs of the displacement w away from that flat sheet.
 	if(r_all_dofs) {
+		// Restart: read the reference (x,y) and all saved Argyris DOFs
 		double *tmp=new double[8*n+ns];
 		safe_fread(tmp,sizeof(double),8*n+ns,fp,"Argyris positions");
 
@@ -52,17 +55,17 @@ void mesh::read_positions(FILE *fp) {
 
 		xyz=new double[3*n];
 		for(int i=0;i<n;i++) {
-			xyz[3*i]=tmp[8*i]; xyz[3*i+1]=tmp[8*i+1]; xyz[3*i+2]=tmp[8*i+2];
+			xyz[3*i]=tmp[8*i]; xyz[3*i+1]=tmp[8*i+1]; xyz[3*i+2]=0.;
 			for(int k=0;k<6;k++) pts[6*i+k]=tmp[8*i+2+k];
 		}
 		for(int i=0;i<ns;i++) pts[6*n+i]=tmp[8*n+i];
 		delete[] tmp;
 	}
 	else {
+		// Read the reference positions and start from the flat sheet
 		xyz=new double[3*n];
 		safe_fread(xyz,sizeof(double),3*n,fp,"vertex positions");
-		for(int i=0;i<Adof2;i++) vel[i]=0.;
-		for(int i=0;i<n;i++) pts[6*i]=xyz[3*i+2];
+		for(int i=0;i<Adof;i++) pts[i]=0.;
 	}
 }
 

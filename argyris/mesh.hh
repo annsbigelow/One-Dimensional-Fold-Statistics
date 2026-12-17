@@ -120,7 +120,7 @@ class mesh : public mesh_param {
         virtual ~mesh();
 		void init_shrink(bool shflag,bool bendflag,bool stflag,double shm,double shv,double bm,double bv,
 			double ksm,double ksv,int nx,int ny);
-        void mesh_ff(double t_,double *in,double *out);
+        void mesh_ff(double t_,const double *in,double *out);
         void mesh_FF(double dt,double *in,double *out);
         void mesh_mat_assemble(double dt);
         void mesh_init() {};
@@ -148,7 +148,7 @@ class mesh : public mesh_param {
 		void setup_fem();
 		void print_pts(double* pt_array);
 		void arr_zeros(double* A, int size);
-		void Kq_multiply(double* in,Eigen::VectorXd &Kq);
+		void Kq_multiply(const double* in,Eigen::VectorXd &Kq);
 		void get_argv(int* argv, int v[3], int ed[3]);
 		void tri_geo(int v[3], double* vb, double* l, double* na);
 		void check_dofs();

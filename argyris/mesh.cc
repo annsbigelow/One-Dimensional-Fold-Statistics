@@ -849,20 +849,26 @@ void mesh::stability_diagnostic() {
 	printf("....End stability diagnostic....\n\n");
 }
 
-void mesh::mesh_ff(double t_,double *in,double *out) {
+/** Computes the time derivative of the state for the explicit solver. The
+ * input state is not modified; the clamped boundary conditions are applied
+ * to the output, so that clamped DOFs have zero rate of change.
+ * \param[in] t_ the current time (unused).
+ * \param[in] in the state: positions, then velocities.
+ * \param[out] out the time derivative: velocities, then accelerations. */
+void mesh::mesh_ff(double t_,const double *in,double *out) {
     double *acc=out+Adof2;
     int i;
 	// Add biharmonic term from FEM computations
 	Eigen::VectorXd Kq=Eigen::VectorXd::Zero(Adof2);
 	Kq_multiply(in,Kq);
 
-	Eigen::VectorXd f_sum=Eigen::VectorXd::Zero(Adof2); 
+	Eigen::VectorXd f_sum=Eigen::VectorXd::Zero(Adof2);
 	Eigen::VectorXd av=Eigen::VectorXd::Zero(Adof2);
-	double *vp=in+Adof2;
+	const double *vp=in+Adof2;
 	for (i=0;i<Adof2;i++)
 		f_sum[i] = -Kq[i]-drag*vp[i];
-	// Zero out the boundary velocity and DOFs on the RHS
-	for(int k : bnd_dofs) {f_sum[k]=0.; in[Adof2+k]=0.;}
+	// Zero out the boundary DOFs on the RHS, so the boundary acceleration is zero
+	for(int k : bnd_dofs) f_sum[k]=0.;
 
 	// Cholesky direct solver, a = M^-1*f
 	av=Asolver.solve(f_sum);
@@ -872,8 +878,10 @@ void mesh::mesh_ff(double t_,double *in,double *out) {
 	}
 	std::memcpy(acc,av.data(),Adof2*sizeof(double));
 	
-	// Assemble the velocities in the first part of the out array. 
+	// Assemble the velocities in the first part of the out array, holding
+	// the clamped DOFs fixed
 	for(i=0;i<Adof2;i++) out[i]=in[Adof2+i];
+	for(int k : bnd_dofs) out[k]=0.;
 }
 
 /** Defines the LHS matrix involved in the solve for the implicit linear trapezoid solver. */
@@ -939,10 +947,10 @@ void mesh::mesh_FF(double dt,double *in,double *out) {
 
 /** Computes the biharmonic term from sheet mechanics.
  * \param[in] in the mesh degrees of freedom. */
-void mesh::Kq_multiply(double *in,Eigen::VectorXd &Kq) {
+void mesh::Kq_multiply(const double *in,Eigen::VectorXd &Kq) {
 	// Copy "in" into Eigen vector
 	// .eval() creates a copy so that "in" is not modified
-	Eigen::VectorXd in_e = Eigen::Map<Eigen::VectorXd>(in, Adof2).eval();
+	Eigen::VectorXd in_e = Eigen::Map<const Eigen::VectorXd>(in, Adof2).eval();
 
 	// Do a matrix-vector product with K
 	Kq = K_sp*in_e;
@@ -961,9 +969,13 @@ double mesh::energy(double t_,double *in) {
     return 0;
 }
 
+/** Translates the reference mesh so that its centroid is at the origin. Only
+ * the reference coordinates xyz are moved: the Argyris DOFs in pts describe
+ * the displacement away from the reference sheet, and a rigid translation
+ * of the reference changes neither the displacement nor its derivatives.
+ * \param[out] (wx,wy,wz) the variance of the reference node positions in
+ *                        each coordinate, after the translation. */
 void mesh::centralize(double &wx,double &wy,double &wz) {
-	arr_zeros(pts, Adof2);
-
     double sx=0.,sy=0.,sz=0.,fac=1./static_cast<double>(n);
 
     // Compute the centroid
@@ -975,14 +987,11 @@ void mesh::centralize(double &wx,double &wy,double &wz) {
     // Displace the mesh so its centroid is at the origin, and compute the
     // variance of the vertices in each coordinate
     wx=wy=wz=0;
-	// Nodes
-    for(double *p=pts,*xy=xyz;p<pts+6*n;p+=6,xy+=3) {
-        *xy-=sx;xy[1]-=sy;xy[2]-=sz;*p-=sz;
-        wx+=*xy*(*xy);wy+=xy[1]*xy[1];wz+=*p*(*p);
+    for(double *xy=xyz;xy<xyz+3*n;xy+=3) {
+        *xy-=sx;xy[1]-=sy;xy[2]-=sz;
+        wx+=*xy*(*xy);wy+=xy[1]*xy[1];wz+=xy[2]*xy[2];
     }
     wx*=fac;wy*=fac;wz*=fac;
-	// Edges
-	for(double *p=pts+6*n;p<pts+Adof2;p++) *p-=sz;
 }
 
 /** Adds in the contact forces between nodes in the mesh.

@@ -44,7 +44,13 @@ make argyris_trap_test sheet_gen      # Makefile includes ../config/config.mk.ma
 - DOFs: `Adof2 = 6*n + ns`. Per vertex `i`: `pts[6i+0..5] = w, w_x, w_y, w_xx, w_xy, w_yy`;
   per edge `l`: `pts[6n+l]` = normal derivative along the global normal `normals[2l..2l+1]`.
   State vector `pts` has length `Adof = 2*Adof2`; velocities are `vel = pts + Adof2`.
-- `xyz` holds reference (x,y,z) node coordinates; `pts[6i]` is the displacement w.
+- **The reference sheet is flat** (confirmed with the user): the model maps 2D reference
+  coordinates into 3D. `xyz` holds the reference (x,y,z=0) node coordinates; `pts` holds
+  the Argyris DOFs of the displacement w away from that flat sheet (`pts[6i]` = w).
+  A normal read starts from `pts`=0 (flat), and initial-displacement functions add onto
+  it with `+=`. A rigid translation of the reference (`centralize`) never changes `pts`.
+  Restart files (`pts_Argyris.N`, 8 doubles per node: x, y, 6 DOFs; then ns edge DOFs)
+  are written with `wr_all_dofs` and read with `r_all_dofs`.
 - Triangles: iterate `for Ti<n: while(top<to[Ti+1]) {...; top+=5;}`. Each entry is
   `{v1, v2, e01, e12, e20}`; code uses `v={Ti,top[0],top[1]}`, `ed={top[2],top[4],top[3]}`.
 - `C_glob[441*tri + ...]`: per-triangle 21×21 change of basis (`buildC`). `signs[18+i]`
@@ -103,9 +109,19 @@ Update this list as items are fixed.
    are documented (comment only) as clamping just the edge DOF. Verified: masks identical
    to the old rule at nx=7/13/25 (148/292/580); all 151 `argyris_trap_test` frames
    byte-identical to the pre-change run; `argyris_test` (explicit, ~87 s) runs.
-5. `mesh::centralize`: zeroes `pts` (wipes `r_all_dofs` input and original z), and
-   subtracts `sz` from edge normal-derivative DOFs.
-6. `mesh::mesh_ff` writes into its input `in` (zeroes boundary velocities).
+5. **FIXED (2026-12-17)** `mesh::centralize` zeroed `pts` (wiping restart input), set
+   every w to −sz, and subtracted `sz` from the edge DOFs. Now it translates only `xyz`.
+   `read_positions` now zeroes all of `pts` for a normal read (previously only `pts[6i]`
+   was set, the rest uninitialized) and sets reference z=0 on restart (previously copied
+   the saved w into `xyz` z). Verified: trap and explicit frames byte-identical; restart
+   round trip (save with `wr_all_dofs`, reload with `r_all_dofs`, `centralize`) gives
+   exact DOFs, whereas the old code lost the state (center w −1.909 → 0.397).
+6. **FIXED (2026-12-17)** `mesh::mesh_ff` wrote into its input `in` (zeroed boundary
+   velocities, including in RK4's state `q`). Now `in` is `const double*` (as is
+   `Kq_multiply`'s input) and the constraint is applied to the output: `out[k]=0` for
+   clamped k, boundary acceleration zero via `f_sum`. It was a no-op in practice (boundary
+   velocities start and stay 0). Verified: explicit and implicit frames byte-identical;
+   with nonzero boundary velocities, old code altered 148 input entries, new code 0.
 
 ### B. Quadrature path (`quadrature=true` only)
 7. `mesh::laplace` (quadrature.cc) uses columns of `The_inv` instead of rows (transpose).
