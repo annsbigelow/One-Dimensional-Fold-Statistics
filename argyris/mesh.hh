@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <vector>
 
 #include "../crumple/common.hh"
 #include "../crumple/rk4.hh"
@@ -108,6 +109,11 @@ class mesh : public mesh_param {
 		int np;
 		/** Whether to output a refined mesh */
 		bool output_refined;
+		/** Whether each DOF is fixed by the clamped boundary conditions
+		 * (built by setup_boundary()). */
+		std::vector<char> bnd_mask;
+		/** The indices of the DOFs fixed by the clamped boundary conditions. */
+		std::vector<int> bnd_dofs;
 
         mesh(mesh_param &mp,const char* filename);
         mesh(mesh_param &mp,const char* f_topo,const char* f_pts);
@@ -153,12 +159,14 @@ class mesh : public mesh_param {
 					double &xhat,double &yhat,double x,double y);
 		void nhat2n(double B[4],double detF,double nhatx,double nhaty,double &nx,double &ny);
 		void invert_C(int tri,double C_inv[441],double C[441]);
+		void setup_boundary();
 		void set_zero_DOF(Eigen::SparseMatrix<double, Eigen::RowMajor> &Mat);
 		void stability_diagnostic();
 		void check_kernel_K();
 		void checkK(std::ofstream &File);
 		/** Initial displacement functions */
 		void Gauss_displacement(float s, int nx);
+		void clamped_bump(double amp);
 		void linear_gradient();
 		void const_displacement();
 		void parabola();

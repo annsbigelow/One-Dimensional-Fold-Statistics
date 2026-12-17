@@ -1,6 +1,7 @@
 ﻿#include <cstring>
 #include <iostream>
 #include <fstream>
+#include <algorithm>
 
 #include "mesh.hh"
 #include "../crumple/vec3.hh"
@@ -139,6 +140,51 @@ void mesh::setup_fem() {
 	global_normals();
 	// Build change of bases matrices
 	buildC();
+	// Mark the DOFs fixed by the boundary conditions
+	setup_boundary();
+}
+
+/** Marks the DOFs fixed by the clamped boundary conditions, storing them in
+ * bnd_mask and bnd_dofs. Nothing is marked if fix_boundary is false.
+ *
+ * A boundary edge is an edge that belongs to exactly one triangle. On a
+ * boundary edge parallel to the y-axis, all vertex DOFs except w_xx are
+ * clamped; on one parallel to the x-axis, all except w_yy. The edge's
+ * normal-derivative DOF is always clamped.
+ *
+ * NOTE: this rule assumes that every boundary edge is parallel to the x- or
+ * y-axis, as on the rectangular rec48 meshes. For a boundary edge that is
+ * neither, only its normal-derivative DOF is clamped and its vertex DOFs are
+ * left free. Clamping such an edge correctly requires expressing the vertex
+ * derivative DOFs in the edge's tangential/normal frame. */
+void mesh::setup_boundary() {
+	bnd_mask.assign(Adof2,0);
+	bnd_dofs.clear();
+	if(!fix_boundary) return;
+
+	// Count the number of triangles that each edge belongs to
+	std::vector<int> tri_count(ns,0);
+	for(int *top=tom;top<tom+5*ntri;top+=5)
+		for(int k=2;k<5;k++) tri_count[top[k]]++;
+
+	// Mark the DOFs on each boundary edge
+	const double tol=1e-12;
+	for(int i=0;i<n;i++) for(int *eop=eo[i];eop<eo[i+1];eop++) {
+		int l=int(eop-eom);
+		if(tri_count[l]!=1) continue;
+		int j=*eop;
+		double dx=xyz[3*j]-xyz[3*i], dy=xyz[3*j+1]-xyz[3*i+1];
+		if(std::abs(dx)<tol) { // Parallel to the y-axis: leave w_xx free
+			for(int k=0;k<6;k++) if(k!=3) bnd_mask[6*i+k]=bnd_mask[6*j+k]=1;
+		}
+		else if(std::abs(dy)<tol) { // Parallel to the x-axis: leave w_yy free
+			for(int k=0;k<5;k++) bnd_mask[6*i+k]=bnd_mask[6*j+k]=1;
+		}
+		bnd_mask[6*n+l]=1;
+	}
+
+	// Store the list of clamped DOFs
+	for(int k=0;k<Adof2;k++) if(bnd_mask[k]) bnd_dofs.push_back(k);
 }
 
 void mesh::build_matrices() {
@@ -233,54 +279,22 @@ void mesh::assemble_M() {
 // TODO : Add the capability to check the scale of entries in the matrix to determine the 
 //		the appropriate diagonal element in a boundary row/column.
 void mesh::set_zero_DOF(Eigen::SparseMatrix<double, Eigen::RowMajor> &Mat) {
-	bool boundary_DOF[Adof2];
-	for(int i=0;i<Adof2;i++) boundary_DOF[i]=false;
-	int tol=1e-12, i;
-	
-	// First, mark the boundary degrees of freedom
-	int *edp=eom;
-	for(i=0;i<n;i++) {
-        while(edp<eo[i+1]) { // Boundary edges
-			if(ncn[i]&bflag && ncn[*edp]&bflag) {
-				double  *v1=xyz+3*i, x1=*v1, y1=v1[1],
-						*v2=xyz+3*(*edp), x2=*v2, y2=v2[1];
-				// Define the edge vector
-				double dx=x2-x1, dy=y2-y1;
-				int l=edge_lookup(i,*edp);
-				// Determine whether we're parallel to x- or y-axis
-				if(std::abs(dx)<tol) {
-					for(int k=0;k<6;k++) if(k!=3) { // Don't include xx-derivative!
-						int ii=6*i+k, ij=6*(*edp)+k;
-						boundary_DOF[ii]=true;
-						boundary_DOF[ij]=true;
-					}
-				}
-				else if(std::abs(dy)<tol) {
-					for(int k=0;k<5;k++) { // Don't include yy-derivative!
-						int ii=6*i+k, ij=6*(*edp)+k;
-						boundary_DOF[ii]=true;
-						boundary_DOF[ij]=true;
-					}
-				}
-				boundary_DOF[6*n+l]=true;
-			}
-			edp++;
-		}
+	if(static_cast<int>(bnd_mask.size())!=Adof2) {
+		fputs("Boundary DOFs not set up: call setup_fem() first\n",stderr);
+		exit(1);
 	}
-	
-	// Next, zero out the rows/cols of Mat. Take advantage of Eigen's sparse structure.
-	for(i=0;i<Mat.outerSize();++i) {
+
+	// Zero out the boundary rows/cols of Mat. Take advantage of Eigen's sparse structure.
+	for(int i=0;i<Mat.outerSize();++i) {
 		// Iterate through nonzero entries
 		for(Eigen::SparseMatrix<double,Eigen::RowMajor>::InnerIterator it(Mat,i);
 				it; ++it) {
-			if (boundary_DOF[it.row()] || boundary_DOF[it.col()])
+			if (bnd_mask[it.row()] || bnd_mask[it.col()])
 				it.valueRef() = 0.0;
 		}
 	}
 	// Set diagonal elements to 1
-	for(i=0;i<Mat.rows();i++) if(boundary_DOF[i]) {
-		Mat.coeffRef(i,i)=1.0;
-	}
+	for(int k : bnd_dofs) Mat.coeffRef(k,k)=1.0;
 	// Remove zeros to avoid skewing sparse density calculation
 	Mat.prune(0.0);
 
@@ -501,13 +515,16 @@ void mesh::buildC() {
 	}
 }
 
-/** Displace the points in the "z" direction with a Gaussian 
+/** Displace the points in the "z" direction with a Gaussian.
+*	NOTE: the Gaussian is not zero on the boundary (w is about 0.36 there
+*	for s=0.8, nx=7), so it is not compatible with the clamped BCs. Use
+*	clamped_bump() for runs with fix_boundary=true.
 *	\param[in] s the side length of the triangles
 *	\param[in] nx the number of nodes in the x-direction
 */
 void mesh::Gauss_displacement(float s,int nx) {
 	const double eps0=-2;
-	const double eps1=2/(s*(nx-1)); // Chosen to complement zero-Dirichlet BC
+	const double eps1=2/(s*(nx-1));
 	// Initialize function values and gradients at all nodes
 	for(int i=0;i<n;i++) {
 		double x=xyz[3*i], y=xyz[3*i+1];
@@ -553,6 +570,55 @@ void mesh::Gauss_displacement(float s,int nx) {
 		top+=5;
 	}
 	delete[] seen;
+}
+
+/** Displace the points in the "z" direction with a smooth bump that satisfies
+*	the clamped boundary conditions:
+*		w = amp * f(x) * g(y),  f(x) = (1-x^2/Lx^2)^2,  g(y) = (1-y^2/Ly^2)^2.
+*	On x=+-Lx, f=f'=0, so w, w_x, w_y, w_xy, w_yy vanish and only w_xx is
+*	nonzero, which is the DOF set_zero_DOF() leaves free on vertical edges
+*	(likewise w_yy on y=+-Ly).
+*	Assumes a rectangular sheet centered at the origin (call centralize()
+*	first) and that the global edge normals are set (call setup_fem() first).
+*	\param[in] amp the displacement at the center of the sheet. */
+void mesh::clamped_bump(double amp) {
+	// Half-widths of the sheet, taken from the mesh itself
+	double Lx=0., Ly=0.;
+	for(int i=0;i<n;i++) {
+		Lx=std::max(Lx,std::abs(xyz[3*i]));
+		Ly=std::max(Ly,std::abs(xyz[3*i+1]));
+	}
+
+	// The 1D profile (1-x^2/L^2)^2 and its first two derivatives
+	auto profile=[](double x,double L,double &f,double &fp,double &fpp) {
+		double L2=L*L, u=1-x*x/L2;
+		f=u*u;
+		fp=-4*x*u/L2;
+		fpp=(12*x*x/L2-4)/L2;
+	};
+
+	// Function values and derivatives at the nodes
+	double f,fp,fpp,g,gp,gpp;
+	for(int i=0;i<n;i++) {
+		profile(xyz[3*i],Lx,f,fp,fpp);
+		profile(xyz[3*i+1],Ly,g,gp,gpp);
+		double *p=pts+6*i;
+		p[0]+=amp*f*g;
+		p[1]+=amp*fp*g;
+		p[2]+=amp*f*gp;
+		p[3]+=amp*fpp*g;
+		p[4]+=amp*fp*gp;
+		p[5]+=amp*f*gpp;
+	}
+
+	// Normal derivatives at the edge midpoints, along the global edge normals
+	for(int i=0;i<n;i++) for(int *eop=eo[i];eop<eo[i+1];eop++) {
+		int j=*eop, l=int(eop-eom);
+		double mx=0.5*(xyz[3*i]+xyz[3*j]), my=0.5*(xyz[3*i+1]+xyz[3*j+1]);
+		profile(mx,Lx,f,fp,fpp);
+		profile(my,Ly,g,gp,gpp);
+		pts[6*n+l]+=amp*(fp*g*normals[2*l]+f*gp*normals[2*l+1]);
+	}
 }
 
 void mesh::linear_gradient() {
@@ -796,31 +862,7 @@ void mesh::mesh_ff(double t_,double *in,double *out) {
 	for (i=0;i<Adof2;i++)
 		f_sum[i] = -Kq[i]-drag*vp[i];
 	// Zero out the boundary velocity and DOFs on the RHS
-	int *edp=eom;
-	for(i=0;i<n;i++) while(edp<eo[i+1]) {
-		if(ncn[i]&bflag && ncn[*edp]&bflag) {
-			double  *v1=xyz+3*i, x1=*v1, y1=v1[1],
-					*v2=xyz+3*(*edp), x2=*v2, y2=v2[1];
-			// Define the edge vector
-			double dx=x2-x1, dy=y2-y1;
-			int l=edge_lookup(i,*edp);
-			if(dx==0) { // Vertical edge
-				for(int k=0;k<6;k++) if(k!=3) {
-					f_sum[6*i+k]=0.; f_sum[6*(*edp)+k]=0.;
-					in[Adof2+6*i+k]=0.; in[Adof2+6*(*edp)+k]=0.;
-				}
-			}
-			else if(dy==0) { // Horizontal edge
-				for(int k=0;k<5;k++) {
-					f_sum[6*i+k]=0.; f_sum[6*(*edp)+k]=0.;
-					in[Adof2+6*i+k]=0.; in[Adof2+6*(*edp)+k]=0.;
-				}
-			}
-			f_sum[6*n+l]=0.;
-			in[Adof2+6*n+l]=0.;
-		}
-		edp++;
-	}
+	for(int k : bnd_dofs) {f_sum[k]=0.; in[Adof2+k]=0.;}
 
 	// Cholesky direct solver, a = M^-1*f
 	av=Asolver.solve(f_sum);
@@ -870,36 +912,17 @@ void mesh::mesh_FF(double dt,double *in,double *out) {
 	double m=dt/2, *acc=out+Adof2, *v=in+Adof2;
 	int i;
 
-	// First, solve the velocity step
+	// First, solve the velocity step. 
 	Eigen::VectorXd Kq=Eigen::VectorXd::Zero(Adof2);
+	Eigen::VectorXd Kv=Eigen::VectorXd::Zero(Adof2);
 	Kq_multiply(in,Kq);
+	Kq_multiply(v,Kv);
 	Eigen::VectorXd f_sum=Eigen::VectorXd::Zero(Adof2);
 	Eigen::VectorXd dv_e=Eigen::VectorXd::Zero(Adof2);
 	for (i=0;i<Adof2;i++)
-		f_sum[i] = -(dt+2)*Kq[i]-2*drag*v[i];
+		f_sum[i] = -2*Kq[i]-dt*Kv[i]-2*drag*v[i];
 	// Zero out the boundary DOFs on the RHS
-	int *edp=eom;
-	for(i=0;i<n;i++) while(edp<eo[i+1]) {
-		if(ncn[i]&bflag && ncn[*edp]&bflag) {
-			double  *v1=xyz+3*i, x1=*v1, y1=v1[1],
-					*v2=xyz+3*(*edp), x2=*v2, y2=v2[1];
-			// Define the edge vector
-			double dx=x2-x1, dy=y2-y1;
-			int l=edge_lookup(i,*edp);
-			if(dx==0) { // Vertical edge
-				for(int k=0;k<6;k++) if(k!=3) {
-					f_sum[6*i+k]=0.; f_sum[6*(*edp)+k]=0.;
-				}
-			}
-			else if(dy==0) { // Horizontal edge
-				for(int k=0;k<5;k++) {
-					f_sum[6*i+k]=0.; f_sum[6*(*edp)+k]=0.;
-				}
-			}
-			f_sum[6*n+l]=0.;
-		}
-		edp++;
-	}
+	for(int k : bnd_dofs) f_sum[k]=0.;
 	// Do the solve
 	dv_e=Asolver.solve(f_sum);
 	if (Asolver.info()!=Eigen::Success) {
@@ -908,31 +931,10 @@ void mesh::mesh_FF(double dt,double *in,double *out) {
 	}
 	std::memcpy(acc,dv_e.data(),Adof2*sizeof(double));
 
-	// Second, solve the position step, setting v=0 if on a boundary
+	// Second, solve the position step, setting the position and velocity
+	// changes to zero on the boundary
 	for(i=0;i<Adof2;i++) out[i]=m*acc[i]+dt*v[i];
-	// TODO : merge this boundary loop with the previous one
-	edp=eom;
-	for(i=0;i<n;i++) while(edp<eo[i+1]) {
-		if(ncn[i]&bflag && ncn[*edp]&bflag) {
-			double  *v1=xyz+3*i, x1=*v1, y1=v1[1],
-					*v2=xyz+3*(*edp), x2=*v2, y2=v2[1];
-			// Define the edge vector
-			double dx=x2-x1, dy=y2-y1;
-			int l=edge_lookup(i,*edp);
-			if(dx==0) { // Vertical edge
-				for(int k=0;k<6;k++) if(k!=3) {
-					out[6*i+k]=0.; out[6*(*edp)+k]=0.;
-				}
-			}
-			else if(dy==0) { // Horizontal edge
-				for(int k=0;k<5;k++) {
-					out[6*i+k]=0.; out[6*(*edp)+k]=0.;
-				}
-			}
-			out[6*n+l]=0.;
-		}
-		edp++;
-	}
+	for(int k : bnd_dofs) {out[k]=0.; acc[k]=0.;}
 }
 
 /** Computes the biharmonic term from sheet mechanics.
