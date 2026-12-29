@@ -81,7 +81,7 @@ int main(int argc,char **argv) {
         case 3: mp->draw_cylinders_pov(fp);break;
         case 4: mp->draw_nodes_pov(fp);break;
         case 5: mp->draw_nodes(fp);break;
-        case 6: mp->edge_diagnostic(fp);
+        case 6: mp->edge_diagnostic(fp);break;
 		case 7: mp->draw_48mesh_gnuplot_curvy(fp);break;
 		case 8: mp->draw_48mesh_gnuplot_deluxe(fp);break;
     }

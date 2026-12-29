@@ -650,6 +650,7 @@ void mesh::linear_gradient() {
 		}
 		top+=5;
 	}
+	delete[] seen;
 }
 
 void mesh::const_displacement() {
@@ -715,7 +716,7 @@ void mesh::print_triangle_table() {
     for(int i=0;i<n;i++) {
         while(top<to[i+1]) {
             printf("(%d,%d,%d)\n",i,*top,top[1]);
-            top+=2;
+            top+=5;
         }
     }
 }

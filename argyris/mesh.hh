@@ -231,7 +231,7 @@ class mesh : public mesh_param {
         void output_topology(FILE *fp);
         inline void edge_diagnostic(const char *filename) {
             FILE *fp=safe_fopen(filename,"w");
-            output_positions(fp);
+            edge_diagnostic(fp);
             fclose(fp);
         }
         void edge_diagnostic(FILE *fp=stdout);

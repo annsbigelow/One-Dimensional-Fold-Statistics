@@ -174,12 +174,19 @@ Update this list as items are fixed.
     `C_glob`, boundary mask) at its start, and `mesh_print_dense_del` calls `get_dvals`
     for every output frame. So drivers with `output_refined` redo that setup at every frame.
     The result is identical each time.
-17. `unpack.cc`: missing `break` after `case 6`.
+17. **FIXED (2026-12-29)** `unpack.cc`: missing `break` after `case 6`, so `edg` mode fell
+    through into the curvy plot (811 lines instead of 49 on the 7×7 mesh).
 18. `eval_spread_check.cc`: calls `assemble_K()` without `build_matrices()` (K_sp is 0×0).
-19. `mesh.hh` `edge_diagnostic(const char*)` calls `output_positions` instead.
+19. **FIXED (2026-12-29)** `mesh.hh` `edge_diagnostic(const char*)` called
+    `output_positions` instead of `edge_diagnostic(fp)`. (A no-argument
+    `edge_diagnostic()` is also declared, never defined or called.)
 20. `draw_cylinders_pov` / `cyl_print` use `pts[6i+1], pts[6i+2]` (derivatives) as y, z.
-21. `print_triangle_table`: `top+=2` should be `top+=5`.
-22. `linear_gradient`: leaks `seen`.
+21. **FIXED (2026-12-29)** `print_triangle_table`: `top+=2` → `top+=5`. Verified: 7×7 mesh
+    prints 72 distinct, real triangles (= `ntri`).
+22. **FIXED (2026-12-29)** `linear_gradient`: added the missing `delete[] seen` (`seen` is
+    used, so each edge DOF is set once). Its edge DOFs use the first triangle's local normal, which
+    matches `global_normals()` (same traversal), so the sign convention is consistent.
+    Verified for 17, 19, 21, 22: `leaks` clean, trap frames byte-identical.
 23. `mesh_print_dense_del` / `get_dvals` / `calculate_q` ignore `in` and read `pts` → RK4
     dense-output frames are the pre-step state (fine for trapezoid, where `in==pts`).
 24. Large stack VLAs: `bigL[ntri][21][21]` (check_dofs; overflows ~2400 triangles),
