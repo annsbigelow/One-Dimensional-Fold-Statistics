@@ -166,12 +166,12 @@ class mesh : public mesh_param {
 		void grads(double x,double y,double mx[21],double my[21]);
 		void arg_grads(double x,double y,double dx[21],double dy[21]);
 		double phys_phi_eval(int tri,int j,double phi[21]);
-		void calculate_q(int v[3],int ed[3],int tri,int i, int j,
+		void calculate_q(const double *in,int v[3],int ed[3],int tri,int i, int j,
 						double &physx,double &physy,double &soln);
 		void triangle_interpolate(int* new_pts,int tri,int v[3],int ed[3],double **edp_vals,double *ed_vals);
 		void fill_ed_vals(double *pt,int tri,int v[3],int ed[3],int i,int j);
 		int get_fine_global_idx(int T[6],int i,int j,int nn,bool &og);
-		void get_dvals(double* dvals,int nn,int n_del,int nx);
+		void get_dvals(const double *in,double* dvals,int nn,int n_del,int nx);
 		void mesh_print_dense_del(int fr, double t_, double* in);
 		
 		/** Quadrature helper functions */

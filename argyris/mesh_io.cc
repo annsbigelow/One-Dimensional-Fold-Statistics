@@ -302,7 +302,7 @@ void mesh::mesh_print_dense_del(int fr,double t_,double *in) {
 	}
 	
 	// Compute solution at deluxe points
-	get_dvals(dvals,nn,n_del,nx);
+	get_dvals(in,dvals,nn,n_del,nx);
  
 	fwrite(dvals,sizeof(double),3*n_del,fp);
 	delete[] dvals;

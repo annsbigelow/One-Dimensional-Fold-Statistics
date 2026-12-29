@@ -261,7 +261,11 @@ void mesh::khat2k(double B[4],double x1,double y1,double xhat,double yhat,double
 	y = xhat*B[2] + yhat*B[3] + y1;
 }
 
-void mesh::get_dvals(double *dvals,int nn,int n_del,int nx) {
+/** Computes the (x,y,w) values at the points of the refined (deluxe) mesh.
+ * \param[in] in the Argyris DOFs to evaluate (e.g. pts, or an interpolated
+ *               dense-output state).
+ * \param[out] dvals the (x,y,w) values, 3 per refined point. */
+void mesh::get_dvals(const double *in,double *dvals,int nn,int n_del,int nx) {
 	// Build the change-of-basis FEM matrix, used to calculate the solution at new points
 	setup_fem();
 	
@@ -296,7 +300,7 @@ void mesh::get_dvals(double *dvals,int nn,int n_del,int nx) {
 				// If this is an unseen new point, use FEM theory to calculate the solution there
 				if(!seen[g]&&!og) {
 					double x,y,z;
-					calculate_q(v,ed,tri,i,j,x,y,z);
+					calculate_q(in,v,ed,tri,i,j,x,y,z);
 					dvals[3*g]=x; dvals[3*g+1]=y; dvals[3*g+2]=z;
 					seen[g]=1;
 				}
@@ -313,7 +317,7 @@ void mesh::get_dvals(double *dvals,int nn,int n_del,int nx) {
 						printf("i=%d, j=%d, tri=%d, g=%d\n",i,j,tri,g);
 						exit(1);
 					}
-					dvals[3*g]=x; dvals[3*g+1]=y; dvals[3*g+2]=pts[6*v[k]];
+					dvals[3*g]=x; dvals[3*g+1]=y; dvals[3*g+2]=in[6*v[k]];
 					seen[g]=1;
 				}
 		}
@@ -340,7 +344,7 @@ void mesh::draw_48mesh_gnuplot_deluxe(FILE *fp) {
 	}
 
 	// Compute solution at deluxe points
-	get_dvals(dvals,nn,n_del,nx);
+	get_dvals(pts,dvals,nn,n_del,nx);
 
 	// Call sheet_gen in order to set up connection info for refined mesh
 	// TODO - make this a function
@@ -549,18 +553,20 @@ void mesh::triangle_interpolate(int* new_pts,int tri,int v[3],int ed[3],double *
 void mesh::fill_ed_vals(double *pt,int tri,int v[3],int ed[3],int i,int j) {
 	double x,y,z;
 	// Calculate the solution at the new point
-	calculate_q(v,ed,tri,i,j,x,y,z);
+	calculate_q(pts,v,ed,tri,i,j,x,y,z);
 	pt[0]=x; pt[1]=y; pt[2]=z;
 }
 
 /** Uses Argyris basis functions to calculate the solution 
 *	at some point on a triangle. 
+*	\param[in] in the Argyris DOFs to evaluate (e.g. pts, or an interpolated
+*				dense-output state).
 *	\param[in] v the vertices of the triangle.
 *	\param[in] ed the edges of the triangle.
 *	\param[in] tri the current triangle.
 *	\param[in] i,j the local indexing of the specified point on the triangle.
 *	\return (physx,physy,soln) the (x,y,z) values of the solution. */
-void mesh::calculate_q(int v[3],int ed[3],int tri,int i, int j,
+void mesh::calculate_q(const double *in,int v[3],int ed[3],int tri,int i, int j,
 						double &physx,double &physy,double &soln) {
 	int argv[21];
 	get_argv(argv, v, ed);
@@ -604,7 +610,7 @@ void mesh::calculate_q(int v[3],int ed[3],int tri,int i, int j,
 	for (int k=0;k<21;k++) {
 		// Map the basis function back to the physical triangle
 		 phys_phi = signs[k]*phys_phi_eval(tri,k,phi_ref);
-		soln += pts[argv[k]]*phys_phi;
+		soln += in[argv[k]]*phys_phi;
 	}
 }
 

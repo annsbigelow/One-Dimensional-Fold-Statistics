@@ -207,8 +207,16 @@ Update this list as items are fixed.
     normals directly; there is no `seen` array any more. Verified against the old code at
     nx=7, 13: `clamped_bump` identical, others agree to ≤2e-16, except `const_displacement`
     (5e-11, its old `eps` was a `float`). Trap frames byte-identical.
-23. `mesh_print_dense_del` / `get_dvals` / `calculate_q` ignore `in` and read `pts` → RK4
-    dense-output frames are the pre-step state (fine for trapezoid, where `in==pts`).
+23. **FIXED (2026-12-29)** `mesh_print_dense_del` / `get_dvals` / `calculate_q` ignored
+    `in` and read `pts`, so refined RK4 dense-output frames showed the state at the start
+    of the step containing the frame time, not the interpolated state (`rk4` passes `k3`
+    and overwrites `q`=`pts` only after printing). `get_dvals` and `calculate_q` now take
+    `const double *in`; `mesh_print_dense_del` passes its `in`, while
+    `draw_48mesh_gnuplot_deluxe` / `fill_ed_vals` pass `pts`. The effect was tiny in the
+    `argyris_test` setup: steps are ~2e-4 against a frame spacing of 1, so the old frames
+    were off by at most 5.2e-6 in w. Verified: trap frames and `unpack cur`/`del` output
+    byte-identical; all 151 explicit frames equal the frames from the old code with `pts`
+    replaced by the interpolated state.
 24. Large stack VLAs: `bigL[ntri][21][21]` (check_dofs; overflows ~2400 triangles),
     `out[8n+ns]` (check_kernel_K). (`boundary_DOF[Adof2]` removed with the bug 4 fix.)
 25. `mesh_print_dense_del`, `output_topology` assume a square mesh (`nx = sqrt(n)`).
