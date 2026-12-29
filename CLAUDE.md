@@ -51,8 +51,15 @@ make argyris_trap_test sheet_gen      # Makefile includes ../config/config.mk.ma
 - `read_positions`, normal read (`r_all_dofs=0`): zeroes all of `pts` (incl. velocities),
   then sets `pts[6i]` = the file's z. For a `sheet_gen` mesh z=0, so the sheet starts flat;
   for an output frame `pts.N` (x,y,w), read by `unpack`, this recovers w. **`unpack`
-  depends on this** — don't drop it. Initial-displacement functions add onto `pts` with
-  `+=`. A rigid translation of the reference (`centralize`) never changes `pts`.
+  depends on this** — don't drop it. Initial displacements add onto `pts` with `+=`.
+  They all go through the template `mesh::add_displacement(f)` (mesh.hh), where `f(x,y)`
+  returns a `wderivs` {w, w_x, w_y, w_xx, w_xy, w_yy}; edge DOFs are ∇w·(global normal) at
+  the midpoints. Shapes are in `argyris/displacement.hh` (`shape::constant`, `linear`,
+  `quadratic`, `gaussian`, `clamped_bump`). `Gauss_displacement`, `clamped_bump(amp)`,
+  `linear_gradient`, `const_displacement`, `parabola` remain as one-line wrappers that
+  take the same parameters as the matching shape (old hardcoded values: Gauss amp=−2,
+  k=2/(s(nx−1)); the others 0.001). `clamped_bump(amp)` gets Lx, Ly from `half_widths`.
+  A rigid translation of the reference (`centralize`) never changes `pts`.
   Restart files (`pts_Argyris.N`, 8 doubles per node: x, y, 6 DOFs; then ns edge DOFs)
   are written with `wr_all_dofs` and read with `r_all_dofs`; on restart the saved w is
   also copied into `xyz[3i+2]` (user's choice, 2026-12-29).
@@ -187,6 +194,10 @@ Update this list as items are fixed.
     used, so each edge DOF is set once). Its edge DOFs use the first triangle's local normal, which
     matches `global_normals()` (same traversal), so the sign convention is consistent.
     Verified for 17, 19, 21, 22: `leaks` clean, trap frames byte-identical.
+    (2026-12-29, later) All displacement functions now use `add_displacement` and global
+    normals directly; there is no `seen` array any more. Verified against the old code at
+    nx=7, 13: `clamped_bump` identical, others agree to ≤2e-16, except `const_displacement`
+    (5e-11, its old `eps` was a `float`). Trap frames byte-identical.
 23. `mesh_print_dense_del` / `get_dvals` / `calculate_q` ignore `in` and read `pts` → RK4
     dense-output frames are the pre-step state (fine for trapezoid, where `in==pts`).
 24. Large stack VLAs: `bigL[ntri][21][21]` (check_dofs; overflows ~2400 triangles),

@@ -13,6 +13,7 @@
 #include "../crumple/p_grid.hh"
 #include "pre_comps.hh"
 #include "trapezoid.hh"
+#include "displacement.hh"
 
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_multimin.h>
@@ -145,12 +146,15 @@ class mesh : public mesh_param {
 		void stability_diagnostic();
 		void check_kernel_K();
 		void checkK(std::ofstream &File);
-		/** Initial displacement functions */
-		void Gauss_displacement(float s, int nx);
+		/** Initial displacement functions. add_displacement() is the general
+		*	one; the others are shorthands for particular shapes. */
+		template<class F> void add_displacement(F f);
+		void half_widths(double &Lx,double &Ly);
+		void Gauss_displacement(double amp,double k);
 		void clamped_bump(double amp);
-		void linear_gradient();
-		void const_displacement();
-		void parabola();
+		void linear_gradient(double a,double b);
+		void const_displacement(double c);
+		void parabola(double a,double b,double c);
 		/** FEM Matrix Assembly functions */
 		void setup_fem_matrices();
 		void buildC();
@@ -288,6 +292,31 @@ class mesh : public mesh_param {
         void spatial_sort(int *s,int N,int offset);
         void width(int *s,int N,double &wx,double &wy,double &wz);
 };
+
+/** Add the displacement w(x,y) given by f (see displacement.hh) to the
+*	Argyris DOFs in pts: w and its derivatives at each vertex, and the
+*	derivative along the global edge normal at each edge midpoint. Adds with
+*	+=, so successive calls superpose. Requires setup_springs() and
+*	setup_fem() (for the edge table and the global normals).
+*	\param[in] f a callable with wderivs f(double x,double y). */
+template<class F>
+void mesh::add_displacement(F f) {
+	if(normals==NULL) {
+		fputs("Global normals not set up: call setup_fem() first\n",stderr);
+		exit(1);
+	}
+	for(int i=0;i<n;i++) {
+		wderivs d=f(xyz[3*i],xyz[3*i+1]);
+		double *p=pts+6*i;
+		p[0]+=d.w;p[1]+=d.wx;p[2]+=d.wy;
+		p[3]+=d.wxx;p[4]+=d.wxy;p[5]+=d.wyy;
+	}
+	for(int i=0;i<n;i++) for(int *eop=eo[i];eop<eo[i+1];eop++) {
+		int j=*eop,l=int(eop-eom);
+		wderivs d=f(0.5*(xyz[3*i]+xyz[3*j]),0.5*(xyz[3*i+1]+xyz[3*j+1]));
+		pts[6*n+l]+=d.wx*normals[2*l]+d.wy*normals[2*l+1];
+	}
+}
 
 /** Class to set up a mesh with the RK4 integrator. */
 class mesh_rk4 : public mesh, public rk4 {

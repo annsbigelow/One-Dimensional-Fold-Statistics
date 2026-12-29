@@ -508,203 +508,51 @@ void mesh::buildC() {
 	}
 }
 
-/** Displace the points in the "z" direction with a Gaussian.
-*	NOTE: the Gaussian is not zero on the boundary (w is about 0.36 there
-*	for s=0.8, nx=7), so it is not compatible with the clamped BCs. Use
-*	clamped_bump() for runs with fix_boundary=true.
-*	\param[in] s the side length of the triangles
-*	\param[in] nx the number of nodes in the x-direction
-*/
-void mesh::Gauss_displacement(float s,int nx) {
-	const double eps0=-2;
-	const double eps1=2/(s*(nx-1));
-	// Initialize function values and gradients at all nodes
-	for(int i=0;i<n;i++) {
-		double x=xyz[3*i], y=xyz[3*i+1];
-		double power = exp(-eps1*(x*x+y*y));
-		// Displace the z-component
-		pts[6*i]+=eps0*power;
-		// First derivatives
-		pts[6*i+1]+=-eps0*eps1*2*x*power;
-		pts[6*i+2]+=-eps0*eps1*2*y*power;
-		// Second derivatives
-		pts[6*i+3]+=-2*eps0*eps1*(1 - 2*eps1*x*x)*power;
-		pts[6*i+4]+=4*eps0*eps1*eps1*x*y*power;
-		pts[6*i+5]+=-2*eps0*eps1*(1 - 2*eps1*y*y)*power;
-	}
-
-	// Keep track of edges which have been seen already
-	int *seen = new int[ns];
-	for (int i=0;i<ns;i++) seen[i]=0;
-
-	// Initialize normal derivatives
-	double vb[6],l[3],na[6];
-	int *top=tom;
-	for (int Ti=0;Ti<n;Ti++)
-	while (top<to[Ti+1]) {
-		int v[3]={Ti,*top,top[1]};
-		int ed[3]={top[2],top[4],top[3]};
-		double *v1=xyz+3*v[0], x1=*v1, y1=v1[1],
-				*v2=xyz+3*v[1], x2=*v2, y2=v2[1],
-				*v3=xyz+3*v[2], x3=*v3, y3=v3[1];
-		tri_geo(v,vb,l,na); 
-		// Midpoints of sides
-		double m[6]={	(x2+x1)/2, (y2+y1)/2,
-						(x3+x1)/2, (y3+y1)/2,
-						(x3+x2)/2, (y3+y2)/2 };
-		int j=0;
-		for (int i=0;i<3;i++) {
-			if (!seen[ed[i]]) {
-				pts[6*n+ed[i]] += -2*eps0*eps1*(m[j]*na[j] + m[j+1]*na[j+1])*exp(-eps1*(m[j]*m[j]+m[j+1]*m[j+1]));
-				seen[ed[i]]=1;
-			}
-			j+=2;
-		}
-		top+=5;
-	}
-	delete[] seen;
-}
-
-/** Displace the points in the "z" direction with a smooth bump that satisfies
-*	the clamped boundary conditions:
-*		w = amp * f(x) * g(y),  f(x) = (1-x^2/Lx^2)^2,  g(y) = (1-y^2/Ly^2)^2.
-*	On x=+-Lx, f=f'=0, so w, w_x, w_y, w_xy, w_yy vanish and only w_xx is
-*	nonzero, which is the DOF set_zero_DOF() leaves free on vertical edges
-*	(likewise w_yy on y=+-Ly).
-*	Assumes a rectangular sheet centered at the origin (call centralize()
-*	first) and that the global edge normals are set (call setup_fem() first).
-*	\param[in] amp the displacement at the center of the sheet. */
-void mesh::clamped_bump(double amp) {
-	// Half-widths of the sheet, taken from the mesh itself
-	double Lx=0., Ly=0.;
+/** Half-widths of the sheet, max|x| and max|y| over the nodes. For a
+*	rectangular sheet centered at the origin (after centralize()) the sheet
+*	is [-Lx,Lx]x[-Ly,Ly]. */
+void mesh::half_widths(double &Lx,double &Ly) {
+	Lx=Ly=0.;
 	for(int i=0;i<n;i++) {
 		Lx=std::max(Lx,std::abs(xyz[3*i]));
 		Ly=std::max(Ly,std::abs(xyz[3*i+1]));
 	}
-
-	// The 1D profile (1-x^2/L^2)^2 and its first two derivatives
-	auto profile=[](double x,double L,double &f,double &fp,double &fpp) {
-		double L2=L*L, u=1-x*x/L2;
-		f=u*u;
-		fp=-4*x*u/L2;
-		fpp=(12*x*x/L2-4)/L2;
-	};
-
-	// Function values and derivatives at the nodes
-	double f,fp,fpp,g,gp,gpp;
-	for(int i=0;i<n;i++) {
-		profile(xyz[3*i],Lx,f,fp,fpp);
-		profile(xyz[3*i+1],Ly,g,gp,gpp);
-		double *p=pts+6*i;
-		p[0]+=amp*f*g;
-		p[1]+=amp*fp*g;
-		p[2]+=amp*f*gp;
-		p[3]+=amp*fpp*g;
-		p[4]+=amp*fp*gp;
-		p[5]+=amp*f*gpp;
-	}
-
-	// Normal derivatives at the edge midpoints, along the global edge normals
-	for(int i=0;i<n;i++) for(int *eop=eo[i];eop<eo[i+1];eop++) {
-		int j=*eop, l=int(eop-eom);
-		double mx=0.5*(xyz[3*i]+xyz[3*j]), my=0.5*(xyz[3*i+1]+xyz[3*j+1]);
-		profile(mx,Lx,f,fp,fpp);
-		profile(my,Ly,g,gp,gpp);
-		pts[6*n+l]+=amp*(fp*g*normals[2*l]+f*gp*normals[2*l+1]);
-	}
 }
 
-void mesh::linear_gradient() {
-	// Slope of the gradient
-	const double eps=.001;
-	// Initialize function values and gradients at all nodes
-	for(int i=0;i<n;i++) {
-		double x=xyz[3*i], y=xyz[3*i+1];
-		// Displace the z-component
-		pts[6*i]+=eps*(x+y);
-		// First derivatives
-		pts[6*i+1]+=eps;
-		pts[6*i+2]+=eps;
-	}
-
-	// Keep track of edges which have been seen already
-	int *seen = new int[ns];
-	for (int i=0;i<ns;i++) seen[i]=0;
-
-	// Initialize normal derivatives
-	int *top=tom;
-	double vb[6], l[3], na[6];
-	for (int Ti=0;Ti<n;Ti++)
-	while (top<to[Ti+1]) {
-		int v[3]={Ti,*top,top[1]};
-		int ed[3]={top[2],top[4],top[3]};
-		tri_geo(v,vb,l,na);
-
-		int j=0;
-		for (int i=0;i<3;i++) {
-			if (!seen[ed[i]]) {
-				pts[6*n+ed[i]] += eps*(na[j]+na[j+1]);
-				seen[ed[i]]=1;
-			}
-			j+=2;
-		}
-		top+=5;
-	}
-	delete[] seen;
+/** Displace the points in the "z" direction with a Gaussian,
+*	w = amp exp(-k (x^2+y^2)). The previous hardcoded choice was amp=-2,
+*	k=2/(s(nx-1)) for side length s and nx nodes in the x-direction.
+*	NOTE: the Gaussian is not zero on the boundary (w is about 0.36 there
+*	for that choice with s=0.8, nx=7), so it is not compatible with the
+*	clamped BCs. Use clamped_bump() for runs with fix_boundary=true. */
+void mesh::Gauss_displacement(double amp,double k) {
+	add_displacement(shape::gaussian(amp,k));
 }
 
-void mesh::const_displacement() {
-	const float eps = .001;
-	for (int i=0;i<n;i++) pts[6*i]+=eps;
+/** Displace the points in the "z" direction with a smooth bump that satisfies
+*	the clamped boundary conditions (see shape::clamped_bump), spanning the
+*	whole sheet. Assumes a rectangular sheet centered at the origin (call
+*	centralize() first) and setup_fem() has run.
+*	\param[in] amp the displacement at the center of the sheet. */
+void mesh::clamped_bump(double amp) {
+	double Lx,Ly;
+	half_widths(Lx,Ly);
+	add_displacement(shape::clamped_bump(amp,Lx,Ly));
 }
 
-/** Initialize the mesh to take a parabolic shape */
-void mesh::parabola() {
-	const double eps=0.001;
-	// Initialize function values and gradients at all nodes
-	for(int i=0;i<n;i++) {
-		double x=xyz[3*i], y=xyz[3*i+1];
-		// Displace the z-component
-		pts[6*i]+=eps*(x*x + x*y + y*y);
-		// First derivatives
-		pts[6*i+1]+=eps*(2*x+y);
-		pts[6*i+2]+=eps*(2*y+x);
-		// Second derivatives
-		pts[6*i+3]+=eps*2;
-		pts[6*i+4]+=eps;
-		pts[6*i+5]+=eps*2;
-	}
+/** Tilt the sheet: w = a x + b y. */
+void mesh::linear_gradient(double a,double b) {
+	add_displacement(shape::linear(a,b));
+}
 
-	// Keep track of edges which have been seen already
-	int *seen = new int[ns];
-	for (int i=0;i<ns;i++) seen[i]=0;
+/** Translate the sheet: w = c. */
+void mesh::const_displacement(double c) {
+	add_displacement(shape::constant(c));
+}
 
-	// Initialize normal derivatives
-	double vb[6],l[3],na[6];
-	int *top=tom;
-	for (int Ti=0;Ti<n;Ti++)
-	while (top<to[Ti+1]) {
-		int v[3]={Ti,*top,top[1]};
-		int ed[3]={top[2],top[4],top[3]};
-		double *v1=xyz+3*v[0], x1=*v1, y1=v1[1],
-				*v2=xyz+3*v[1], x2=*v2, y2=v2[1],
-				*v3=xyz+3*v[2], x3=*v3, y3=v3[1];
-		tri_geo(v,vb,l,na);
-		// Midpoints of sides
-		double m[6]={	(x2+x1)/2, (y2+y1)/2,
-						(x3+x1)/2, (y3+y1)/2,
-						(x3+x2)/2, (y3+y2)/2 };
-		int j=0;
-		for (int i=0;i<3;i++) {
-			if (!seen[ed[i]]) {
-				pts[6*n+ed[i]] += eps*(na[j]*(2*m[j]+m[j+1]) + na[j+1]*(2*m[j+1]+m[j]));
-				seen[ed[i]]=1;
-			}
-			j+=2;
-		}
-		top+=5;
-	}
-	delete[] seen;
+/** Displace the sheet into a quadratic: w = a x^2 + b x y + c y^2. */
+void mesh::parabola(double a,double b,double c) {
+	add_displacement(shape::quadratic(a,b,c));
 }
 
 void mesh::arr_zeros(double *A,int size) {

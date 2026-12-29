@@ -41,7 +41,7 @@ int main() {
 
 	// Apply perturbation in z-direction
 	mp.clamped_bump(-2); // Smooth bump compatible with the clamped BCs
-	//mp.Gauss_displacement(s,nx); // Nonzero on the boundary
+	//mp.Gauss_displacement(-2,2/(s*(nx-1))); // Nonzero on the boundary
 	//mp.mesh_print_last_step(); // Switch on/off to observe initial displacement
 
 	// Solve!

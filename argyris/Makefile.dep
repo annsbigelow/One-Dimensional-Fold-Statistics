@@ -1,13 +1,13 @@
 rk4.o: ../crumple/rk4.cc ../crumple/rk4.hh
 trapezoid.o: trapezoid.cc trapezoid.hh
 mesh.o: mesh.cc mesh.hh ../crumple/common.hh ../crumple/rk4.hh mesh_param.hh \
- ../crumple/ext_potential.hh curvy_triangle.cc trapezoid.hh quadrature.cc
+ ../crumple/ext_potential.hh curvy_triangle.cc trapezoid.hh displacement.hh quadrature.cc
 mesh_en.o: ../crumple/mesh_en.cc mesh.hh ../crumple/common.hh ../crumple/rk4.hh mesh_param.hh \
- ../crumple/ext_potential.hh trapezoid.hh
+ ../crumple/ext_potential.hh trapezoid.hh displacement.hh
 deformation.o: ../crumple/deformation.cc mesh.hh
 mesh_io.o: mesh_io.cc mesh.hh ../crumple/common.hh ../crumple/rk4.hh mesh_param.hh \
- ../crumple/ext_potential.hh trapezoid.hh
+ ../crumple/ext_potential.hh trapezoid.hh displacement.hh
 common.o: ../crumple/common.cc ../crumple/common.hh
 pre_comps.o: pre_comps.cc pre_comps.hh
-curvy_triangle.o: curvy_triangle.cc mesh.hh mesh_param.hh quadrature.cc
-quadrature.o: quadrature.cc mesh.cc mesh.hh mesh_param.hh
+curvy_triangle.o: curvy_triangle.cc mesh.hh displacement.hh mesh_param.hh quadrature.cc
+quadrature.o: quadrature.cc mesh.cc mesh.hh displacement.hh mesh_param.hh
