@@ -14,7 +14,6 @@
 #include "pre_comps.hh"
 #include "trapezoid.hh"
 
-#include <gsl/gsl_rng.h>
 #include <gsl/gsl_vector.h>
 #include <gsl/gsl_multimin.h>
 #include <Eigen/IterativeLinearSolvers>
@@ -51,22 +50,6 @@ class mesh : public mesh_param {
         double *xyz;
         /** The node positions. */
         double *pts;
-		/** Whether to use random shrink spring constants or not. */
-		bool rand_sh;
-		/** Whether to use random bend spring constants or not. */
-		bool rand_b;
-		/** Whether to use random stretch spring constants or not. */
-		bool rand_st;
-		/** The depth of the sheet's edges to ignore. */
-		int R;
-		/** The scale of random features on the shrinking sheet. */
-		double set_scale;
-		/** The bend spring constants for each node. */
-		double *kappas;
-		/** The stretch spring constants for each node. */
-		double *kss;
-		/** GSL RNG */
-		gsl_rng* rng;
         /** The node velocities. */
         double *vel;
         /** The number of connections by node. */
@@ -118,8 +101,6 @@ class mesh : public mesh_param {
         mesh(mesh_param &mp,const char* filename);
         mesh(mesh_param &mp,const char* f_topo,const char* f_pts);
         virtual ~mesh();
-		void init_shrink(bool shflag,bool bendflag,bool stflag,double shm,double shv,double bm,double bv,
-			double ksm,double ksv,int nx,int ny);
         void mesh_ff(double t_,const double *in,double *out);
         void mesh_FF(double dt,double *in,double *out);
         void mesh_mat_assemble(double dt);
@@ -293,7 +274,6 @@ class mesh : public mesh_param {
         int edge_mark(int i,int *edp);
         void cyl_print(FILE *fp,double *p,double *q);
         void edge_force(double *in,double *acc,int i,int k);
-		void shrink_force(double fac,double* in, double* acc, int i);
         //void damp_force(double *in,double *acc,int i,int k);
         //void repulsive_force(double *in,double *acc,int i,int k);
         int edge_lookup(int i,int j);

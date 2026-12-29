@@ -143,15 +143,37 @@ Update this list as items are fixed.
     likely `exit(1)`); unqualified `abs(double)`.
 
 ### C. Memory / crashes / utilities
-11. `~mesh` deletes `eo`, `eom`, `normals`, `C_glob` even if `setup_springs()` never ran
-    (crashes `unpack`).
-12. `~mesh` frees `to`/`tom` only if `bsheet_model` (always false in argyris) → leak.
-13. `~mesh` frees `rng` if `shrink`, but the filename constructor never allocates it.
-14. `trapezoid`: default ctor leaves `q`, `dq` uninitialized; `trapezoid(int,bool)` sets
-    `i_alloc=true` without allocating `q`.
+11. **FIXED (2026-12-29)** `~mesh` deleted `eo`, `eom`, `normals`, `C_glob` (and `to`,
+    `tom`) uninitialized when `setup_springs()` never ran, as in most `unpack` modes.
+    This is undefined behaviour; it did not actually crash on this machine. Both `mesh`
+    constructors now set these pointers to NULL.
+12. **FIXED (2026-12-29)** `~mesh` freed `to`/`tom` only if `bsheet_model` (always false
+    in argyris), so they leaked. Now always freed.
+13. **FIXED (2026-12-29)** by removal. The shrink/random-spring leftovers from crumple
+    were unused in argyris: `kappas`, `kss` (freed but never allocated), `rng` (allocated
+    by one constructor only, never used), `rand_sh`, `rand_b`, `rand_st`, `R`,
+    `set_scale`, and declared-but-undefined `init_shrink`, `shrink_force`. Also removed
+    from `argyris/mesh_param.hh`: `shrink`, `ks`, and the 8-argument constructor that
+    set them. crumple's own `mesh.hh`/`mesh_param.hh` still have them. The user may
+    bring the shrink capability back later.
+14. **FIXED (2026-12-29)** `trapezoid`: the default constructor now sets `q`, `dq` to
+    NULL; `trapezoid(int,bool)` now allocates `q` (it set `i_alloc=true` without doing
+    so). Neither constructor path is used by the drivers (`mesh_trap` uses the default
+    one plus `allocate(Adof,pts)`).
+    Verification for 11–14: trap frames byte-identical; all `unpack` modes and
+    `argyris_test` run; `leaks` shows no `to`/`tom` leak (remaining trap-test leaks are
+    all `mp_deluxe`, bug 15); a test of all three `trapezoid` construction paths shows
+    no leaks.
 15. `mesh::output_topology` (refined): `mesh_param(K,drag,false,false,false)` resolves to
     the 5-double repulsion constructor; `mp_deluxe` leaked; depends on cwd `./sheet_gen`.
-16. `draw_48mesh_gnuplot_curvy` / `_deluxe` call `setup_springs()` again → leaks.
+16. `draw_48mesh_gnuplot_curvy` / `_deluxe` call `setup_springs()`, which leaks if it
+    has already run. **Latent:** nothing currently calls it twice. `unpack` calls each draw
+    routine on a fresh mesh, and the drivers never call them. (`_deluxe` does free
+    `mp_deluxe` and `dvals`.)
+    **Wasted work (not a bug):** `get_dvals` calls `setup_fem()` (global normals, all of
+    `C_glob`, boundary mask) at its start, and `mesh_print_dense_del` calls `get_dvals`
+    for every output frame. So drivers with `output_refined` redo that setup at every frame.
+    The result is identical each time.
 17. `unpack.cc`: missing `break` after `case 6`.
 18. `eval_spread_check.cc`: calls `assemble_K()` without `build_matrices()` (K_sp is 0×0).
 19. `mesh.hh` `edge_diagnostic(const char*)` calls `output_positions` instead.
@@ -171,6 +193,16 @@ Update this list as items are fixed.
 29. Shadowed locals (`ed`, `B`, `k`, `l`), unused params.
 30. `stability_diagnostic` writes `Mass matrix.csv` / `Stiffness matrix.csv` to cwd.
 31. `prune(0.0)` in BC application could drop structural zeros (latent).
+
+### Build
+- `libcrump.a` mixes two different classes named `mesh`: `mesh_en.o` and `deformation.o`
+  are built from `crumple/*.cc`, whose `#include "mesh.hh"` resolves to
+  `crumple/mesh.hh`, while the argyris objects use `argyris/mesh.hh`. Likewise the
+  `mesh_conv` and `convergence` targets compile crumple sources against crumple's
+  `mesh.hh` and link argyris's `mesh.o` (an ODR violation). Since commit `04005b2` (bug 6,
+  `mesh_ff` takes `const double*`) these two targets no longer link: crumple's
+  `mesh.hh` still declares `mesh_ff(double,double*,double*)`. The drivers, `unpack` and
+  `eval_spread_check` build fine.
 
 ### Outside argyris
 - `crumple/Makefile` (uncommitted edit) includes `../config.mk.mac`, which doesn't exist.

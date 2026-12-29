@@ -7,9 +7,11 @@
  * allocates memory for the solution.
  * \param[in] dof_ the number of degrees of freedom. */
 trapezoid::trapezoid(int dof_,bool linear_) : dof(dof_), linear(linear_), fcount(0),
-    i_alloc(true), t(0.), dq(new double[dof]) {}
+    i_alloc(true), t(0.), q(new double[dof]), dq(new double[dof]) {}
 
-trapezoid::trapezoid() : dof(0), linear(true), fcount(0), i_alloc(false), t(0.) {}
+/** The default constructor allocates nothing; call allocate() before solving. */
+trapezoid::trapezoid() : dof(0), linear(true), fcount(0), i_alloc(false), t(0.),
+    q(NULL), dq(NULL) {}
 
 /** Allocates memory for the solution. */
 void trapezoid::allocate(double *q_) {

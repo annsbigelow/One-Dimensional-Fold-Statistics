@@ -10,7 +10,6 @@
 #include <Eigen/SparseCholesky>
 #include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
-#include <gsl/gsl_randist.h>
 #include <sys/types.h> // For checking the kernel of K
 #include <sys/stat.h> // For checking the kernel of K
 
@@ -21,7 +20,8 @@
  * \param[in] mp a mesh_param structure containing simulation constants.
  * \param[in] filename the file to read from. */
 mesh::mesh(mesh_param &mp,const char* filename) : mesh_param(mp),
-    n_ep(0), quadrature(false), odir(NULL) {
+    n_ep(0), eo(NULL), eom(NULL), to(NULL), tom(NULL), C_glob(NULL),
+    normals(NULL), quadrature(false), odir(NULL) {
     FILE *fp=safe_fopen(filename,"rb");
     read_topology(fp);
     read_positions(fp);
@@ -34,7 +34,8 @@ mesh::mesh(mesh_param &mp,const char* filename) : mesh_param(mp),
  * \param[in] f_topo the file to read the mesh topology from.
  * \param[in] f_pts the file to read the vertex positions from. */
 mesh::mesh(mesh_param &mp,const char* f_topo,const char* f_pts) :
-    mesh_param(mp), n_ep(0), quadrature(false), odir(NULL) {
+    mesh_param(mp), n_ep(0), eo(NULL), eom(NULL), to(NULL), tom(NULL),
+    C_glob(NULL), normals(NULL), quadrature(false), odir(NULL) {
 
     // Read in the mesh topology
     FILE *fp=safe_fopen(f_topo,"rb");
@@ -45,27 +46,19 @@ mesh::mesh(mesh_param &mp,const char* f_topo,const char* f_pts) :
     fp=safe_fopen(f_pts,"rb");
 	read_positions(fp);
     fclose(fp);
-
-	// Seed the RNG
-	if(shrink) {
-		rng=gsl_rng_alloc(gsl_rng_taus2); gsl_rng_set(rng,22);
-	}
 }
 
-/** The class destructor frees the dynamically allocated memory. */
+/** The class destructor frees the dynamically allocated memory. The arrays
+ * built by setup_springs() are NULL if it never ran (e.g. in unpack), and
+ * deleting NULL is a no-op. */
 mesh::~mesh() {
     if(odir!=NULL) delete [] odir;
-    if(bsheet_model) { delete [] tom; delete [] to;}
+    delete [] tom; delete [] to;
     delete [] eom; delete [] eo;
     delete [] edm;delete [] ed;
     delete [] ncn;
     delete [] xyz;
     delete [] pts;
-
-	if(shrink){
-		delete[] kappas; delete[] kss;
-		gsl_rng_free(rng);
-	}
 
 	// FEM terms
 	delete[] normals; delete[] C_glob;
