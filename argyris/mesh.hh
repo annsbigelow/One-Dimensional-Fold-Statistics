@@ -276,7 +276,7 @@ class mesh : public mesh_param {
         void normal_vector(int i,double &x,double &y,double &z);
         void n_vec_contrib(double &x,double &y,double &z,int i,int j,int k);
         int edge_mark(int i,int *edp);
-        void cyl_print(FILE *fp,double *p,double *q);
+        void cyl_print(FILE *fp,int i,int j);
         void edge_force(double *in,double *acc,int i,int k);
         //void damp_force(double *in,double *acc,int i,int k);
         //void repulsive_force(double *in,double *acc,int i,int k);

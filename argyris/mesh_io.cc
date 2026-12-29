@@ -179,18 +179,18 @@ void mesh::draw_cylinders_pov(FILE *fp) {
     double *p=pts, *xy=xyz;
     for(i=0;i<n;i++,p+=6,xy+=3) {
         fprintf(fp,"\tsphere{<%g,%g,%g>,s}\n",*xy,xy[1],*p);
-        for(;edp<ed[i+1];edp++) if(i<*edp) cyl_print(fp,p,pts+*edp*6);
+        for(;edp<ed[i+1];edp++) if(i<*edp) cyl_print(fp,i,*edp);
     }
 }
 
 /** Prints a cylinder connecting two vertices to a file, skipping any with
  * duplicate start and end points, since they cause an error in POV-Ray.
  * \param[in] fp the file handle to write to.
- * \param[in] (p,q) pointers to the vertex pair to consider. */
-void mesh::cyl_print(FILE *fp,double *p,double *q) {
+ * \param[in] (i,j) the indices of the vertex pair; each is drawn at (x,y,w). */
+void mesh::cyl_print(FILE *fp,int i,int j) {
     char vbuf1[80],vbuf2[80];
-    sprintf(vbuf1,"%g,%g,%g",*p,p[1],p[2]);
-    sprintf(vbuf2,"%g,%g,%g",*q,q[1],q[2]);
+    sprintf(vbuf1,"%g,%g,%g",xyz[3*i],xyz[3*i+1],pts[6*i]);
+    sprintf(vbuf2,"%g,%g,%g",xyz[3*j],xyz[3*j+1],pts[6*j]);
     if(strcmp(vbuf1,vbuf2)!=0)
         fprintf(fp,"\tcylinder{<%s>,<%s>,s}\n",vbuf1,vbuf2);
 }
@@ -261,7 +261,7 @@ void mesh::output_topology(FILE *fp) {
 		float s=sed/np;
 		printf("The refined side length is set to %f.\n",s);
 		sprintf(buf,"./sheet_gen rec48 %f %d %d",s,nn,nn);
-		mesh_param par(K,drag,false,false,false);
+		mesh_param par(K,drag,false,false,false,s);
 		std::system(buf);
 		sprintf(buf1,"sh48_%dx%d.bin",nn,nn);
 		mesh *mp_deluxe=new mesh(par,buf1);
@@ -269,6 +269,7 @@ void mesh::output_topology(FILE *fp) {
 		fwrite(&(mp_deluxe->n),sizeof(int),2,fp);
 		fwrite(mp_deluxe->ncn,sizeof(int),mp_deluxe->n,fp);
 		fwrite(mp_deluxe->edm,sizeof(int),mp_deluxe->nc,fp);
+		delete mp_deluxe;
 
 		printf("Successfully saved the topology info for a refined REC48 mesh.\n");
 	}

@@ -171,8 +171,12 @@ Update this list as items are fixed.
     `argyris_test` run; `leaks` shows no `to`/`tom` leak (remaining trap-test leaks are
     all `mp_deluxe`, bug 15); a test of all three `trapezoid` construction paths shows
     no leaks.
-15. `mesh::output_topology` (refined): `mesh_param(K,drag,false,false,false)` resolves to
-    the 5-double repulsion constructor; `mp_deluxe` leaked; depends on cwd `./sheet_gen`.
+15. **FIXED (2026-12-29)** `mesh::output_topology` (refined): `mesh_param(K,drag,false,false,false)`
+    resolved to the `(K,drag,B,kappa,fix_boundary)` bendable-sheet constructor (checked by
+    compiling it; not the repulsion one as first noted), and `mp_deluxe` leaked. Now uses
+    the 6-argument constructor with `sed/np`, and deletes `mp_deluxe`. Verified: `topo`
+    and all trap frames byte-identical; `leaks` on `argyris_trap_test` is clean apart from
+    a 32-byte libstdc++ internal allocation. Still depends on cwd `./sheet_gen` (not changed).
 16. `draw_48mesh_gnuplot_curvy` / `_deluxe` call `setup_springs()`, which leaks if it
     has already run. **Latent:** nothing currently calls it twice. `unpack` calls each draw
     routine on a fresh mesh, and the drivers never call them. (`_deluxe` does free
@@ -183,11 +187,16 @@ Update this list as items are fixed.
     The result is identical each time.
 17. **FIXED (2026-12-29)** `unpack.cc`: missing `break` after `case 6`, so `edg` mode fell
     through into the curvy plot (811 lines instead of 49 on the 7×7 mesh).
-18. `eval_spread_check.cc`: calls `assemble_K()` without `build_matrices()` (K_sp is 0×0).
+18. **FIXED (2026-12-29)** `eval_spread_check.cc`: called `assemble_K()` on a 0×0 `K_sp`.
+    Now resizes `K_sp` to Adof2×Adof2 first (user's choice). Note: BCs are never applied
+    to `K_sp` itself (they go into `M_sp` for the explicit solver and into A for the
+    trapezoid), so `checkK` sees the unconstrained K either way.
 19. **FIXED (2026-12-29)** `mesh.hh` `edge_diagnostic(const char*)` called
     `output_positions` instead of `edge_diagnostic(fp)`. (A no-argument
     `edge_diagnostic()` is also declared, never defined or called.)
-20. `draw_cylinders_pov` / `cyl_print` use `pts[6i+1], pts[6i+2]` (derivatives) as y, z.
+20. **FIXED (2026-12-29)** `draw_cylinders_pov` / `cyl_print` drew cylinders at
+    (w, w_x, w_y). `cyl_print` now takes vertex indices and draws at (x, y, w), like the
+    spheres. Verified on frame 150: all 3960 cylinder ends coincide with a sphere.
 21. **FIXED (2026-12-29)** `print_triangle_table`: `top+=2` → `top+=5`. Verified: 7×7 mesh
     prints 72 distinct, real triangles (= `ntri`).
 22. **FIXED (2026-12-29)** `linear_gradient`: added the missing `delete[] seen` (`seen` is

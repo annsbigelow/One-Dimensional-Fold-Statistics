@@ -32,7 +32,8 @@ int main() {
 
 		// Build FEM matrices.
 		mp.output_refined=false;
-		mp.setup_springs(); mp.setup_fem(); mp.assemble_K();
+		mp.setup_springs(); mp.setup_fem();
+		mp.K_sp.resize(mp.Adof2,mp.Adof2); mp.assemble_K();
 		mp.checkK(File);
 
 		printf("Eigenvalue spectrum check finished for nx=%d (n=%d).\n",nx,mp.n);
@@ -55,7 +56,8 @@ int main() {
 
 	// Build FEM matrices.
 	mp.output_refined=false;
-	mp.setup_springs(); mp.setup_fem(); mp.assemble_K();
+	mp.setup_springs(); mp.setup_fem();
+		mp.K_sp.resize(mp.Adof2,mp.Adof2); mp.assemble_K();
 
 	mp.check_kernel_K();*/
 }
