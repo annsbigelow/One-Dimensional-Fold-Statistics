@@ -21,7 +21,8 @@
  * \param[in] filename the file to read from. */
 mesh::mesh(mesh_param &mp,const char* filename) : mesh_param(mp),
     n_ep(0), eo(NULL), eom(NULL), to(NULL), tom(NULL), C_glob(NULL),
-    normals(NULL), quadrature(false), odir(NULL) {
+    normals(NULL), quadrature(false), np(1), ref(NULL),
+    fem_built(false), odir(NULL) {
     FILE *fp=safe_fopen(filename,"rb");
     read_topology(fp);
     read_positions(fp);
@@ -35,7 +36,8 @@ mesh::mesh(mesh_param &mp,const char* filename) : mesh_param(mp),
  * \param[in] f_pts the file to read the vertex positions from. */
 mesh::mesh(mesh_param &mp,const char* f_topo,const char* f_pts) :
     mesh_param(mp), n_ep(0), eo(NULL), eom(NULL), to(NULL), tom(NULL),
-    C_glob(NULL), normals(NULL), quadrature(false), odir(NULL) {
+    C_glob(NULL), normals(NULL), quadrature(false), np(1), ref(NULL),
+    fem_built(false), odir(NULL) {
 
     // Read in the mesh topology
     FILE *fp=safe_fopen(f_topo,"rb");
@@ -46,6 +48,30 @@ mesh::mesh(mesh_param &mp,const char* f_topo,const char* f_pts) :
     fp=safe_fopen(f_pts,"rb");
 	read_positions(fp);
     fclose(fp);
+}
+
+/** The constructor builds a mesh from topology arrays and vertex positions
+ * in memory, in the same format as a file (see read_topology()), and takes
+ * ownership of the arrays. As for a normal file read, the z of each vertex
+ * is taken as w and all other DOFs and the velocities start at zero.
+ * \param[in] mp a mesh_param structure containing simulation constants.
+ * \param[in] (n_,nc_) the number of nodes and connections.
+ * \param[in] ncn_ the connection numbers, with bflag on boundary nodes.
+ * \param[in] edm_ the connections.
+ * \param[in] xyz_ the vertex positions (x,y,w). */
+mesh::mesh(mesh_param &mp,int n_,int nc_,unsigned int *ncn_,int *edm_,double *xyz_) :
+    mesh_param(mp), n(n_), nc(nc_), n_ep(0), xyz(xyz_), ncn(ncn_), edm(edm_),
+    eo(NULL), eom(NULL), to(NULL), tom(NULL), C_glob(NULL), normals(NULL),
+    quadrature(false), np(1), ref(NULL),
+    fem_built(false), odir(NULL) {
+    ed=new int*[n+1];
+    *ed=edm;
+    for(int i=1;i<=n;i++) ed[i]=ed[i-1]+(ncn[i-1]&~bflag);
+    ns=nc>>1;
+    Adof2=6*n+ns;Adof=2*Adof2;
+    pts=new double[Adof];vel=pts+Adof2;
+    for(int i=0;i<Adof;i++) pts[i]=0.;
+    for(int i=0;i<n;i++) pts[6*i]=xyz[3*i+2];
 }
 
 /** The class destructor frees the dynamically allocated memory. The arrays
@@ -62,10 +88,15 @@ mesh::~mesh() {
 
 	// FEM terms
 	delete[] normals; delete[] C_glob;
+	delete ref;
 }
 
-/** Sets up the spring network table and builds FEM matrices. */
+/** Sets up the edge table (eo), the triangle table (to) and the memory for
+ * the FEM normals and change-of-basis matrices. Does nothing if it has
+ * already run, so it is safe to call more than once. */
 void mesh::setup_springs() {
+    if(tom!=NULL) return;
+
     // Scan the triangle table, and store an edge (i,j) if i<j to ensure that
     // only one copy of each is kept
     eo=new int*[n+1];
@@ -83,7 +114,7 @@ void mesh::setup_springs() {
     // Compute the number of triangles
     ntri=0;
     for(i=0;i<n;i++)
-        ntri+=(ncn[i]&bflag)==0?ncn[i]:ncn[i]-1;
+        ntri+=(ncn[i]&bflag)==0?ncn[i]:(ncn[i]&~bflag)-1;
     if(ntri%3!=0) {
         fputs("Triangle count should be divisible by 3",stderr);
         exit(1);
@@ -135,6 +166,7 @@ void mesh::setup_fem() {
 	buildC();
 	// Mark the DOFs fixed by the boundary conditions
 	setup_boundary();
+	fem_built=true;
 }
 
 /** Marks the DOFs fixed by the clamped boundary conditions, storing them in

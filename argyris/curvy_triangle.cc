@@ -261,154 +261,173 @@ void mesh::khat2k(double B[4],double x1,double y1,double xhat,double yhat,double
 	y = xhat*B[2] + yhat*B[3] + y1;
 }
 
-/** Computes the (x,y,w) values at the points of the refined (deluxe) mesh.
- * \param[in] in the Argyris DOFs to evaluate (e.g. pts, or an interpolated
- *               dense-output state).
- * \param[out] dvals the (x,y,w) values, 3 per refined point. */
-void mesh::get_dvals(const double *in,double *dvals,int nn,int n_del,int nx) {
-	// Build the change-of-basis FEM matrix, used to calculate the solution at new points
-	setup_fem();
-	
-	// Keep track of deluxe points that have been "seen" to avoid re-calculating a solution val
-	bool *seen=new bool[n_del];
-	for(int i=0;i<n_del;i++) seen[i]=0;
-	
-	// Go through each original triangle to calculate the solution at deluxe points
-	int *top=tom,tri=0;
-	bool og;
-	for(int Ti=0;Ti<n;Ti++) while(top<Ti[to+1]) {
-		int v[3] = { Ti,*top,top[1] }, 
-			ed[3] = { top[2],top[4],top[3] }, T[6];
-		double  *v1=xyz+3*v[0], x1=*v1, y1=v1[1],
-				*v2=xyz+3*v[1], x2=*v2, y2=v2[1],
-				*v3=xyz+3*v[2], x3=*v3, y3=v3[1];
-		double B[4]={ x2-x1,x3-x1,y2-y1,y3-y1 };
-
-		// The integer coordinates of the triangle vertices on the coarse mesh
-		for(int k=0;k<3;k++) {
-			T[2*k]=v[k]%nx;
-			T[2*k+1]=v[k]/nx;
-		}
-		// Cycle through integer coordinates of deluxe points overlaid on the triangle
-		for(int j=0;j<=np;j++) for(int i=0;i<=np-j;i++) {
-				int g=get_fine_global_idx(T,i,j,nn,og);
-				if(g < 0 || g >= n_del) {
-					printf("ERROR: fine index out of bounds!\n");
-					printf("g=%d, n_del=%d\n", g, n_del);
-					exit(1);
-				}
-				// If this is an unseen new point, use FEM theory to calculate the solution there
-				if(!seen[g]&&!og) {
-					double x,y,z;
-					calculate_q(in,v,ed,tri,i,j,x,y,z);
-					dvals[3*g]=x; dvals[3*g+1]=y; dvals[3*g+2]=z;
-					seen[g]=1;
-				}
-				// If this is an unseen original point, record the coordinates
-				else if(!seen[g]&&og) {
-					int k;
-					double x = (B[0]*i + B[1]*j)/np + x1,
-						   y = (B[2]*i + B[3]*j)/np + y1;
-					if(i==0&&j==0) k=0;
-					else if(i==np&&j==0) k=1;
-					else if(i==0&&j==np) k=2;
-					else {
-						printf("Error recognizing a point on the coarse mesh\n");
-						printf("i=%d, j=%d, tri=%d, g=%d\n",i,j,tri,g);
-						exit(1);
-					}
-					dvals[3*g]=x; dvals[3*g+1]=y; dvals[3*g+2]=in[6*v[k]];
-					seen[g]=1;
-				}
-		}
-		top+=5; tri++;
-	}
-	delete[] seen;
-}
-
-/** A deluxe version of draw_mesh_gnuplot(), allowing for 
-*	curvy triangle visualization by finding the solution at extra points on the triangles.
-	Works for a square, 4-8 mesh. */
-void mesh::draw_48mesh_gnuplot_deluxe(FILE *fp) {
-	// Set up tables to be able to access eo[], used in edge_lookup()
-	// Also compute ntri
+/** Builds the refinement of the mesh into np^2 sub-triangles per triangle
+ * (see struct refinement), storing it in ref. Works for any triangle mesh
+ * whose triangles are consistently oriented, as in all sheet_gen meshes.
+ * The refined topology is built from the triangle table, so no refined mesh
+ * file is needed; it depends only on the topology and np, not on positions.
+ * Does nothing if a refinement with the current np already exists. */
+void mesh::setup_refinement() {
+	if(ref!=NULL&&ref->np==np) return;
+	delete ref;ref=NULL;
+	if(np<1) fatal_error("the number of partitions must be at least 1",1);
 	setup_springs();
 
-	const int n_del=(np-2)*(np-1)*ntri/2 + (np-1)*ns + n;
-	double *dvals=new double[3*n_del];
-	int nx=static_cast<int>(sqrt(n)); // nx and ny may be different.
-	const int nn = nx + (np-1)*(nx-1);
-	if(nn*nn!=n_del) {
-		printf("Error: total computed deluxe points is incorrect for the rec48 mesh.\n");
-		exit(1);
+	refinement *r=new refinement;
+	r->np=np;
+	const int m=(np-1)*(np-2)/2,nr=n+(np-1)*ns+m*ntri;
+	r->n=nr;
+
+	// Store the vertices and edges of each coarse triangle
+	r->tv=new int[3*ntri];r->ted=new int[3*ntri];
+	int *top=tom,t=0;
+	for(int Ti=0;Ti<n;Ti++) for(;top<to[Ti+1];top+=5,t++) {
+		int *v=r->tv+3*t,*e=r->ted+3*t;
+		v[0]=Ti;v[1]=top[0];v[2]=top[1];
+		e[0]=top[2];e[1]=top[4];e[2]=top[3];
 	}
 
-	// Compute solution at deluxe points
-	get_dvals(pts,dvals,nn,n_del,nx);
+	// Local index of each interior point (i,j) of a triangle
+	std::vector<int> lidx((np+1)*(np+1),-1);
+	for(int j=1,k=0;j<np;j++) for(int i=1;i+j<np;i++) lidx[(np+1)*j+i]=k++;
 
-	// Call sheet_gen in order to set up connection info for refined mesh
-	// TODO - make this a function
-	char buf[50], buf1[50];
-	sprintf(buf,"./sheet_gen rec48 %f %d %d",sed,nn,nn);
-	mesh_param par(K,drag,false,false,false,sed/np);
-	std::system(buf);
-	sprintf(buf1,"sh48_%dx%d.bin",nn,nn);
-	mesh *mp_deluxe=new mesh(par,buf1);
+	// Global index of the point (i,j) of triangle t. A point on coarse edge
+	// l=(a,b), a<b, is numbered by its position k counted from a.
+	auto gidx=[&](int t,int i,int j) {
+		const int *v=r->tv+3*t,*e=r->ted+3*t;
+		int l,k;
+		if(j==0) {
+			if(i==0) return v[0];
+			if(i==np) return v[1];
+			l=e[0];k=v[0]<v[1]?i:np-i;      // Edge v0-v1, from v0
+		} else if(i==0) {
+			if(j==np) return v[2];
+			l=e[1];k=v[0]<v[2]?j:np-j;      // Edge v0-v2, from v0
+		} else if(i+j==np) {
+			l=e[2];k=v[1]<v[2]?j:np-j;      // Edge v1-v2, from v1
+		} else return n+(np-1)*ns+m*t+lidx[(np+1)*j+i];
+		return n+(np-1)*l+k-1;
+	};
 
-	// Create an array to store (x,y,z) vals at each refined grid point
-	if(n_del!=mp_deluxe->n) {
-		printf("Error: total refined points don't match.\n"); 
-		printf("Calculated n: %d, actual n: %d\n",n_del,mp_deluxe->n);
-		exit(1);
+	// Record where each refined node's value comes from: the coarse vertex
+	// itself, or the first triangle found that contains the point
+	int *src=r->src=new int[3*nr];
+	for(int g=0;g<nr;g++) src[3*g]=-2;
+	for(int v=0;v<n;v++) {src[3*v]=-1;src[3*v+1]=v;src[3*v+2]=0;}
+	for(t=0;t<ntri;t++) for(int j=0;j<=np;j++) for(int i=0;i+j<=np;i++) {
+		int g=gidx(t,i,j);
+		if(src[3*g]==-2) {src[3*g]=t;src[3*g+1]=i;src[3*g+2]=j;}
 	}
-	
-	// Access the refined mesh connection info
-	mp_deluxe->setup_springs();
-	int *edp=mp_deluxe->edm, *edp2,j;
-	// Draw paths through the refined mesh
-	for(int i=0;i<n_del;i++) while(edp<mp_deluxe->ed[i+1]) {
-		 // If this edge hasn't been marked, then trace a path starting from
-         // this edge
-        if((*edp&bflag)==0) {
+	for(int g=0;g<nr;g++) if(src[3*g]==-2)
+		fatal_error("refinement: a mesh edge belongs to no triangle",1);
 
-            // Mark and print this edge
-            j=mp_deluxe->edge_mark(i,edp);
-            fprintf(fp,"%g %g %g\n%g %g %g\n",
-                        dvals[3*i],dvals[3*i+1],dvals[3*i+2],
-                        dvals[3*j],dvals[3*j+1],dvals[3*j+2]);
-
-            // Follow and print as many unmarked edges as possible
-            while(mp_deluxe->find_unmarked(j,edp2)) {
-                j=mp_deluxe->edge_mark(j,edp2);
-                fprintf(fp,"%g %g %g\n",dvals[3*j],dvals[3*j+1],dvals[3*j+2]);
-            }
-            fputs("\n\n",fp);
-        }
-		edp++;
+	// List the sub-triangles. Each has the orientation of its coarse
+	// triangle: "up" (i,j),(i+1,j),(i,j+1) and "down"
+	// (i+1,j),(i+1,j+1),(i,j+1).
+	const int nst=np*np*ntri;
+	int *st=new int[3*nst],*stp=st;
+	for(t=0;t<ntri;t++) for(int j=0;j<np;j++) for(int i=0;i+j<np;i++) {
+		*(stp++)=gidx(t,i,j);*(stp++)=gidx(t,i+1,j);*(stp++)=gidx(t,i,j+1);
+		if(i+j<np-1) {
+			*(stp++)=gidx(t,i+1,j);*(stp++)=gidx(t,i+1,j+1);
+			*(stp++)=gidx(t,i,j+1);
+		}
 	}
-	// Clear the markers
-    for(edp=mp_deluxe->edm;edp<mp_deluxe->edm+mp_deluxe->nc;) *(edp++)&=~bflag;
-	
-	delete[] dvals;
-	delete mp_deluxe;
+
+	// For each node p, store the pair (q,r) for each sub-triangle (p,q,r)
+	// around it, in compressed row form
+	int *off=new int[nr+1];
+	for(int g=0;g<=nr;g++) off[g]=0;
+	for(int k=0;k<3*nst;k++) off[st[k]+1]++;
+	for(int g=0;g<nr;g++) off[g+1]+=off[g];
+	int *pr=new int[2*off[nr]],*fill=new int[nr];
+	for(int g=0;g<nr;g++) fill[g]=off[g];
+	for(int s=0;s<nst;s++) {
+		int *c=st+3*s;
+		for(int k=0;k<3;k++) {
+			int *p=pr+2*(fill[c[k]]++);
+			p[0]=c[(k+1)%3];p[1]=c[(k+2)%3];
+		}
+	}
+
+	// Chain the pairs into an anticlockwise neighbor list for each node. A
+	// boundary node has one q that is no pair's r: start there and set bflag.
+	// Otherwise start anywhere.
+	r->ncn=new unsigned int[nr];
+	std::vector<int> nb;nb.reserve(2*off[nr]);
+	for(int g=0;g<nr;g++) {
+		int *p0=pr+2*off[g],d=off[g+1]-off[g],start=-1,nstart=0;
+		for(int a=0;a<d;a++) {
+			bool is_r=false;
+			for(int b=0;b<d;b++) if(p0[2*b+1]==p0[2*a]) {is_r=true;break;}
+			if(!is_r) {start=p0[2*a];nstart++;}
+		}
+		if(nstart>1) fatal_error("refinement: a node has more than one boundary gap",1);
+		bool bnd=nstart==1;
+		if(!bnd) start=p0[0];
+		int cur=start;
+		nb.push_back(cur);
+		for(int s=0;s<d;s++) {
+			int a=0;
+			while(a<d&&p0[2*a]!=cur) a++;
+			if(a==d) fatal_error("refinement: can't chain the neighbors of a node",1);
+			cur=p0[2*a+1];
+			if(!bnd&&s==d-1) {
+				if(cur!=start) fatal_error("refinement: neighbors of an interior node don't close",1);
+			} else nb.push_back(cur);
+		}
+		r->ncn[g]=bnd?(d+1)|bflag:d;
+	}
+	r->nc=int(nb.size());
+	if(r->nc!=2*(np*ns+3*ntri*np*(np-1)/2))
+		fatal_error("refinement: wrong number of refined connections",1);
+	r->edm=new int[r->nc];
+	for(int k=0;k<r->nc;k++) r->edm[k]=nb[k];
+
+	delete [] fill;delete [] pr;delete [] off;delete [] st;
+	ref=r;
 }
 
-/** Calculates the global index of a point on a deluxe mesh. 
-	\param[in] T[] the integer coordinates of the triangle vertices on the coarse mesh.
-	\param[in] i,j the integer coordinates of the deluxe point with respect to the reference 
-				element. 
-	\param[in] nn the number of points on the deluxe mesh in one direction. 
-	\param[in] og whether this point is also a point on the coarse mesh. */
-int mesh::get_fine_global_idx(int T[6],int i,int j,int nn,bool &og) {
-	int x = (np-i-j)*T[0] + i*T[2] + j*T[4];
-	int y = (np-i-j)*T[1] + i*T[3] + j*T[5];
-	if(x%np==0&&y%np==0) og=true; else og=false;
-	return nn*y+x;
+/** Computes the (x,y,w) values at the nodes of the refined mesh, using the
+ * Argyris interpolant on each coarse triangle (the coarse vertices take
+ * their w directly). Builds the refinement and the FEM tables (setup_fem())
+ * if they have not been built.
+ * \param[in] in the Argyris DOFs to evaluate (e.g. pts, or an interpolated
+ *               dense-output state).
+ * \param[out] dvals the (x,y,w) values, 3 per refined node (ref->n of them). */
+void mesh::eval_refinement(const double *in,double *dvals) {
+	setup_refinement();
+	if(!fem_built) setup_fem();
+	for(int g=0;g<ref->n;g++) {
+		int *s=ref->src+3*g;
+		double *d=dvals+3*g;
+		if(*s==-1) {
+			int v=s[1];
+			d[0]=xyz[3*v];d[1]=xyz[3*v+1];d[2]=in[6*v];
+		} else calculate_q(in,ref->tv+3*s[0],ref->ted+3*s[0],s[0],s[1],s[2],d[0],d[1],d[2]);
+	}
 }
 
-/** A deluxe version of draw_mesh_gnuplot(), allowing for curvy triangle 
-	visualization by finding the solution along the edges of the triangles. */
-void mesh::draw_48mesh_gnuplot_curvy(FILE *fp) {
+/** Creates the refined mesh, with np^2 sub-triangles per triangle, as a new
+ * mesh whose node heights w are the Argyris interpolant of the given DOFs.
+ * Only w is set on the refined mesh (its other DOFs are zero), so it is for
+ * drawing, not for simulation. The caller must delete it.
+ * \param[in] in the Argyris DOFs to evaluate.
+ * \return A pointer to the new mesh. */
+mesh* mesh::refined_mesh(const double *in) {
+	setup_refinement();
+	double *rxyz=new double[3*ref->n];
+	eval_refinement(in,rxyz);
+	unsigned int *rncn=new unsigned int[ref->n];
+	int *redm=new int[ref->nc];
+	memcpy(rncn,ref->ncn,ref->n*sizeof(unsigned int));
+	memcpy(redm,ref->edm,ref->nc*sizeof(int));
+	return new mesh(*this,ref->n,ref->nc,rncn,redm,rxyz);
+}
+
+/** Draws the mesh for Gnuplot with each edge drawn through np-1 extra points
+ * from the Argyris interpolant, so that the edges bend. */
+void mesh::draw_mesh_gnuplot_curvy(FILE *fp) {
 	// Set up tables to be able to access eo[], used in edge_lookup()
 	setup_springs();
 	// Build the change-of-basis FEM matrix, used to calculate the solution at new points
@@ -589,12 +608,12 @@ void mesh::calculate_q(const double *in,int v[3],int ed[3],int tri,int i, int j,
 	double phi_ref[21];
 	arg_z(refx,refy,phi_ref);
 
-	// Use the correct global normal directions
-	double na[6];
-	double nref[6] = {0,1,-1,0,-1,-1};
-	for(int i=0;i<3;i++) {
-		nhat2n(B,detF,nref[2*i],nref[2*i+1],na[2*i],na[2*i+1]);
-	}
+	// Use the correct global normal directions. The local normals must be
+	// the ones from tri_geo(), which buildC() and the matrix assembly use.
+	// (nhat2n() gives the same normals on an anticlockwise triangle but the
+	// opposite ones on a clockwise triangle, such as in a disloc mesh.)
+	double vb[6],l[3],na[6];
+	tri_geo(v,vb,l,na);
 	
 	float signs[21];
 	for (int i=0;i<18;i++) signs[i]=1;

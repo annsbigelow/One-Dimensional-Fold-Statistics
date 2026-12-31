@@ -45,7 +45,8 @@ a file header saying which kind of file it is, would remove the guesswork.
 
 ## 3. Output frames keep only the values, not the derivative DOFs
 
-`pts.N` frames (from `mesh_print_dense_del`, with `output_refined`) store (x, y, w) on a
-refined grid, so the derivative and edge DOFs are lost. That's enough for movies, but
-a frame can't be used to restart. Only `pts_Argyris.N` (`wr_all_dofs`) restarts exactly.
+`pts.N` frames (from `mesh_print_dense`) store (x, y, w) per node, so the derivative and
+edge DOFs are lost. (Until 2026-12-31 they could also be on a refined grid.) That's enough for movies, but
+a frame can't be used to restart. Only `pts_Argyris.N` (`wr_all_dofs`, now written for
+every frame) restarts exactly, and the bendy-triangle visualization reads it.
 A 3D version will need to decide which of these formats to extend.

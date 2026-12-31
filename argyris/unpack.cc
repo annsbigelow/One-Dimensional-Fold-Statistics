@@ -9,8 +9,14 @@ int main(int argc,char **argv) {
     if(argc<6||argc>7) {
         fputs("Syntax: ./unpack <mode> <directory> <frame> <output_filename> <partitions> <read mode>\n"
               "        ./unpack <mode> <input_filename> <output_filename> <partitions> <read mode>\n\n"
-			  "Partitions: number of added points on an edge for curvy visualization, plus one.\n\n"
-			  "Read mode: (1/0) whether the input file includes all Argyris DOFs.\n\n"
+			  "Partitions: the number of sub-intervals per triangle edge (np). If np>1,\n"
+			  "            each triangle is split into np^2 sub-triangles whose heights come\n"
+			  "            from the Argyris interpolant, and the chosen mode draws that\n"
+			  "            refined mesh (bendy triangles). In \"cur\" mode, np-1 points\n"
+			  "            are added along each edge instead. Use 1 for no refinement.\n\n"
+			  "Read mode: (1/0) whether the input file includes all Argyris DOFs (in a\n"
+			  "           directory: 1 reads pts_Argyris.N, 0 reads pts.N). Bendy\n"
+			  "           triangles need them: with 0, the derivative DOFs are taken as zero.\n\n"
               "Mode: \"msh\" for POV-Ray mesh (with normals)\n"
               "      \"mtr\" for POV-Ray mesh (with flat triangles, no normals)\n"
               "      \"gnu\" for Gnuplot mesh\n"
@@ -18,8 +24,8 @@ int main(int argc,char **argv) {
               "      \"sph\" for POV-Ray spheres\n"
               "      \"txt\" for plain text vertices\n"
               "      \"edg\" for plain text edge table\n"
-			  "      \"cur\" for refined Gnuplot mesh via extra edge points \n"
-			  "		 \"del\" for full refined Gnuplot mesh\n\n"
+			  "      \"cur\" for Gnuplot mesh with curved edges via extra edge points\n"
+			  "      \"del\" for refined Gnuplot mesh (the same as \"gnu\")\n\n"
               "If the output filename is \"-\" then the data will be written to standard\n"
               "output\n",stderr);
         return 1;
@@ -74,6 +80,20 @@ int main(int argc,char **argv) {
     bool std=strcmp(argv[argc-3],"-")==0;
     FILE *fp=std?stdout:safe_fopen(argv[argc-3],"w");
 	mp->np=np;
+
+    // Replace the mesh by its refinement, except in "cur" mode, which uses np
+    // for its edge points
+    if(np>1&&mode!=7) {
+        if(!r_all_dofs) {
+            bool flat=true;
+            for(int i=0;i<mp->n;i++) if(mp->pts[6*i]!=0) {flat=false;break;}
+            if(!flat) fputs("unpack: warning: refining without the derivative DOFs (read mode 0),\n"
+                            "       so they are taken as zero and the bends are not physical\n",stderr);
+        }
+        mesh *mr=mp->refined_mesh(mp->pts);
+        delete mp;
+        mp=mr;
+    }
     switch(mode) {
         case 0: mp->draw_mesh_pov(fp);break;
         case 1: mp->draw_mesh_pov(fp,false);break;
@@ -82,8 +102,8 @@ int main(int argc,char **argv) {
         case 4: mp->draw_nodes_pov(fp);break;
         case 5: mp->draw_nodes(fp);break;
         case 6: mp->edge_diagnostic(fp);break;
-		case 7: mp->draw_48mesh_gnuplot_curvy(fp);break;
-		case 8: mp->draw_48mesh_gnuplot_deluxe(fp);break;
+		case 7: mp->draw_mesh_gnuplot_curvy(fp);break;
+		case 8: mp->draw_mesh_gnuplot(fp);break;
     }
     if(!std) fclose(fp);
     else fflush(stdout);

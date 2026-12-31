@@ -7,18 +7,29 @@
 int main() {
 	// Set parameters
 	bool fix_boundary=true;
-	float s=.8; int nx=7;
+	// Mesh: hexagonal topology if hex, else the 4-8 mesh.
+	// For hex, keep ny odd: odd rows have one extra node, so only then is the
+	// node centroid (used by centralize) the center of the sheet, which
+	// clamped_bump assumes. Also keep nx >= ny: sheet_gen rec swaps them
+	// otherwise, and the file name below would not match.
+	bool hex=true;
+	float s=.8; int nx=7, ny=7;
 	char buf[50], buf1[50];
-	bool r_all_dofs=false, wr_all_dofs=false;
+	bool r_all_dofs=false, wr_all_dofs=true; // wr_all_dofs: also save pts_Argyris.N per frame
 	const double K=.05,drag=.02,kb=.001;
-	printf("The side length of the coarse mesh is set to %f "
-			"and the number of nodes in one direction is %d.\n",s,nx);
+	printf("The side length of the coarse mesh is set to %f; %s mesh with %d x %d nodes.\n",
+			s,hex?"hexagonal":"rec48",nx,ny);
 
 	// Create mesh
 	mesh_param par(K,drag,kb,false,fix_boundary,r_all_dofs,wr_all_dofs,s);
-	sprintf(buf,"./sheet_gen rec48 %f %d %d",s,nx,nx);
+	if(hex) {
+		sprintf(buf,"./sheet_gen rec %f %d %d",s,nx,ny);
+		sprintf(buf1,"sheet_%g_%dx%d.bin",s,nx,ny);
+	} else {
+		sprintf(buf,"./sheet_gen rec48 %f %d %d",s,nx,ny);
+		sprintf(buf1,"sh48_%dx%d.bin",nx,ny);
+	}
 	std::system(buf);
-	sprintf(buf1,"sh48_%dx%d.bin",nx,nx);
 	mesh_trap mp(par,buf1);
 
     mp.implicit=true; 
@@ -26,8 +37,6 @@ int main() {
 	// Centralize and scale the mesh
 	double wx, wy, wz;
 	mp.centralize(wx, wy, wz);
-
-    mp.np=6; mp.output_refined=true;
 
 	// Setup the output directory and allocate memory for integrator.
 	// Build FEM matrices.

@@ -30,7 +30,9 @@ function name. Fixed bugs (with what changed and how each was verified) are in
 ```sh
 cd argyris
 make argyris_trap_test sheet_gen      # Makefile includes ../config/config.mk.mac
-./argyris_trap_test                    # ~0.7 s; writes trap_test.odr/ (topo + pts.N frames)
+./argyris_trap_test                    # ~0.7 s; writes trap_test.odr/ (topo, pts.N and
+                                       #   pts_Argyris.N frames)
+./unpack gnu trap_test.odr 150 out.gnu 6 1   # bendy frame 150, np=6
 ```
 
 - Toolchain: `g++-mp-15` (MacPorts), GSL, Voro++ (`/usr/local/include/voro++`), Eigen
@@ -64,6 +66,8 @@ make argyris_trap_test sheet_gen      # Makefile includes ../config/config.mk.ma
   Restart files (`pts_Argyris.N`, 8 doubles per node: x, y, 6 DOFs; then ns edge DOFs)
   are written with `wr_all_dofs` and read with `r_all_dofs`; on restart the saved w is
   also copied into `xyz[3i+2]` (user's choice, 2026-12-29).
+- `setup_springs()` builds `eo`, `to` and allocates `normals`/`C_glob`; it returns at once
+  if it has already run. `setup_fem()` sets `fem_built`.
 - Triangles: iterate `for Ti<n: while(top<to[Ti+1]) {...; top+=5;}`. Each entry is
   `{v1, v2, e01, e12, e20}`; code uses `v={Ti,top[0],top[1]}`, `ed={top[2],top[4],top[3]}`.
 - `C_glob[441*tri + ...]`: per-triangle 21×21 change of basis (`buildC`). `signs[18+i]`
@@ -81,6 +85,28 @@ make argyris_trap_test sheet_gen      # Makefile includes ../config/config.mk.ma
 - Trapezoid scheme (linear): `A = (2/dt)M + drag·I + (dt/2)K`,
   `A·dv = −2Kq − dt·K·v − 2·drag·v`, `dq = dt·v + (dt/2)·dv`.
   Damping is `drag·I` (not `drag·M`) in both explicit and implicit solvers.
+- **Bendy triangles are drawn only at visualization time** (user's choice, 2026-12-31: one
+  path, np chosen when rendering). The solver saves no refined output: an output directory
+  holds `topo`, `pts.N` (x, y, w per node) and, with `wr_all_dofs`, `pts_Argyris.N` (all
+  DOFs) for every frame. Both drivers set `wr_all_dofs=true`. `mesh_print_last_step` still
+  writes `pts_Argyris.1` (fixed-step rk4 debugging only; it would collide with frame 1 if
+  both were used). The solver-side `output_refined` / `mesh_print_dense_del` /
+  `topo_coarse` path was removed the same day.
+- The refinement works for any consistently oriented triangulation
+  (all `sheet_gen` meshes except the broken `rand`, see below). `setup_refinement()`
+  (curvy_triangle.cc) splits each triangle into np² sub-triangles, building the refined
+  topology from the triangle table (no `sheet_gen` call) in the coarse format (`n`, `nc`,
+  `ncn` with `bflag`, anticlockwise `edm`). Node numbering is documented at
+  `struct refinement` (mesh.hh). `eval_refinement(in, dvals)` gives (x, y, w) per refined
+  node from the Argyris interpolant; `refined_mesh(in)` returns a new `mesh` for drawing.
+- `unpack <mode> <dir> <frame> <out> <np> <read mode>`: if np>1, the mesh is refined before
+  any mode is drawn (`del` = `gnu`); `cur` instead uses np for points along each edge.
+  Bending needs the derivative DOFs, so use read mode 1 (`pts_Argyris.N`). Read mode 0
+  with np>1 warns unless w is all zero. `read_positions` stops with an error if the
+  position data doesn't match the topology's size.
+- `pov-movie.pl -p <np> …` renders bendy frames (`./unpack msh <dir> <N> - <np> 1`, looping
+  over `pts_Argyris.N`); without `-p` it draws the plain mesh from `pts.N` as before.
+  `pov-movie.pl` is untracked. (Its `-c` cylinder option uses an undefined `$cyl`.)
 - The shrink/random-spring capability from crumple (`kappas`, `kss`, `rng`, `shrink`,
   `ks`, …) was removed from argyris on 2026-12-29; crumple's own `mesh.hh` /
   `mesh_param.hh` still have it. The user may bring it back later.
@@ -93,14 +119,33 @@ under a correct trapezoid step. A harness that subclasses `mesh_trap` and overri
 virtual `mat_assemble` / `FF` lets you compare variants without editing the library
 (link against `argyris/libcrump.a`, `-I argyris`).
 
-Current baseline, with the setup of `argyris_trap_test` (s=0.8, nx=7, t=50, 150 steps) and
-`clamped_bump(-2)`: E0 = 0.0185767, E(t=50) = 0.00426404, no energy increases, center
-w = −0.7765 at t=50. (The table of results from the bug 1–2 fixes is in
-`argyris/FIXED_BUGS.md`.)
+Current baselines with `clamped_bump(-2)`, s=0.8, t=50, 150 steps. Since 2026-12-31
+`argyris_trap_test` uses the hexagonal mesh (`hex=true`; set it false for rec48):
+
+| Mesh | E0 | E(t=50) | energy rises | w at t=50 |
+|---|---|---|---|---|
+| hex `rec` 7×7 (default) | 0.0221447 | 0.00447643 | 0 | −0.6840 at node (−0.4, 0); bendy (np=6) min −0.7145 |
+| rec48 7×7 | 0.0185767 | 0.00426404 | 0 | −0.7765 at the center node |
+
+The hex 7×7 mesh has no node at the origin, so the coarse frame's min (−0.6840) is below
+the true center value; 148 DOFs are clamped on both meshes. (The table of results from
+the bug 1–2 fixes is in `argyris/FIXED_BUGS.md`.)
+
+Output directories from before 2026-12-31 hold solver-refined `topo` / `pts.N` (np=6 in
+the drivers) and no per-frame `pts_Argyris.N`. They still render with read mode 0 and
+np=1; refining them again (np>1) is not physical. Directories written on 2026-12-31
+before the removal of `output_refined` also hold `topo_coarse`, which `unpack` now ignores,
+so read mode 1 fails on them with the size-mismatch error: rerun the driver.
+
+For the refinement on a new kind of mesh: put a quintic w on it with `add_displacement`
+(Argyris reproduces quintics exactly), refine, and check the refined w against the
+polynomial (≤ ~1e-10 relative); also check that `setup_springs` succeeds on the refined
+mesh, with ntri = np²·ntri and ns = np·ns + 3·ntri·np(np−1)/2. Details in
+`argyris/FIXED_BUGS.md` (bug 25).
 
 Byte-identical `pts.N` frames are not enough when I/O changes: also check that the frames
 render. Run `./unpack gnu trap_test.odr 150 out.gnu 1 0` and look at the z column (min
-should be −0.7765). A 2026-12-17 change passed the frame comparison but made every movie
+should be −0.6840 for hex, −0.7765 for rec48). A 2026-12-17 change passed the frame comparison but made every movie
 flat (bug 5 in `FIXED_BUGS.md`). For memory changes, macOS `leaks --atExit -- <prog>` works;
 `argyris_trap_test` currently shows only a 32-byte libstdc++ internal allocation.
 
@@ -117,19 +162,8 @@ verified) to `argyris/FIXED_BUGS.md`. Numbers are kept, so the gaps are fixed bu
     likely `exit(1)`); unqualified `abs(double)`.
 
 ### C. Memory / crashes / utilities
-16. `draw_48mesh_gnuplot_curvy` / `_deluxe` call `setup_springs()`, which leaks if it
-    has already run. **Latent:** nothing currently calls it twice. `unpack` calls each draw
-    routine on a fresh mesh, and the drivers never call them. (`_deluxe` does free
-    `mp_deluxe` and `dvals`.)
-    **Wasted work (not a bug):** `get_dvals` calls `setup_fem()` (global normals, all of
-    `C_glob`, boundary mask) at its start, and `mesh_print_dense_del` calls `get_dvals`
-    for every output frame. So drivers with `output_refined` redo that setup at every frame.
-    The result is identical each time.
 24. Large stack VLAs: `bigL[ntri][21][21]` (check_dofs; overflows ~2400 triangles),
     `out[8n+ns]` (check_kernel_K). (`boundary_DOF[Adof2]` removed with the bug 4 fix.)
-25. `mesh_print_dense_del`, `output_topology` assume a square mesh (`nx = sqrt(n)`).
-    `output_topology` (refined) and `draw_48mesh_gnuplot_deluxe` also shell out to
-    `./sheet_gen`, so they only work when run from `argyris/`.
 
 ### D. Minor
 26. `trapezoid::fixed_Newton_step` is a stub (only prints).
@@ -140,6 +174,14 @@ verified) to `argyris/FIXED_BUGS.md`. Numbers are kept, so the gaps are fixed bu
 31. `prune(0.0)` in BC application could drop structural zeros (latent).
 32. `mesh.hh` declares a no-argument `edge_diagnostic()` that is never defined or called.
 
+### E. Mesh types other than rec48 / hex `rec`
+35. `disloc` meshes have clockwise neighbor lists, so every triangle has `detF < 0`.
+    `setup_fem_matrices` uses `mass = detF*rho` (negative element masses) and
+    `assemble_K` stops with "Error: detF=… < 0". Simulating on `disloc` needs |detF|
+    (or reoriented triangles). Visualization is fine (bug 34 fixed). `tri` and hex `rec`
+    are anticlockwise. Clamped BCs on non-axis-aligned boundary edges (`tri`, `disloc`)
+    are deliberately left for later, together with natural BCs (user, 2026-12-31).
+
 ### Build
 - `libcrump.a` mixes two different classes named `mesh`: `mesh_en.o` and `deformation.o`
   are built from `crumple/*.cc`, whose `#include "mesh.hh"` resolves to
@@ -147,10 +189,16 @@ verified) to `argyris/FIXED_BUGS.md`. Numbers are kept, so the gaps are fixed bu
   `mesh_conv` and `convergence` targets compile crumple sources against crumple's
   `mesh.hh` and link argyris's `mesh.o` (an ODR violation). Since commit `04005b2` (bug 6,
   `mesh_ff` takes `const double*`) these two targets no longer link: crumple's
-  `mesh.hh` still declares `mesh_ff(double,double*,double*)`. The drivers, `unpack` and
-  `eval_spread_check` build fine.
+  `mesh.hh` still declares `mesh_ff(double,double*,double*)`. On 2026-12-31 they were
+  dropped from `execs` (their rules remain), so plain `make` builds the rest; `make
+  mesh_conv` / `make convergence` still fail. `make clean` no longer removes their
+  binaries.
 
 ### Outside argyris
+- `sheet_gen rand` meshes are broken: about half the edges have no reverse edge
+  (230 of 60-node `rsheet_60_3`), so even `unpack gnu` fails ("Couldn't find reverse edge").
+  Probably `output_rand_mesh` writes nodes in Voro++ container-loop order while the
+  neighbor lists use particle IDs. Not investigated further.
 - `crumple/Makefile` (uncommitted edit) includes `../config.mk.mac`, which doesn't exist.
 - `1dfolds_mt.cpp` calls `segdens(n)` with the wrong signature; `declarations.h` uses
   `string`/`vector` without `std::`.
@@ -160,7 +208,7 @@ verified) to `argyris/FIXED_BUGS.md`. Numbers are kept, so the gaps are fixed bu
 - `crumple/rk4.cc` reviewed: no bugs found.
 
 ## Remaining work
-Sections A and C (except 16, 24, 25) are fixed. Still open: the quadrature path
-(B, 7–10; only matters with `quadrature=true`), 16 (latent leak, plus the per-frame
-`setup_fem()` rerun), 24 (stack VLAs), 25 (square-mesh assumption), the minor items in D,
-the Build issue, and the items outside argyris.
+Sections A and C (except 24) are fixed, as are 33–34. Still open: the quadrature path
+(B, 7–10; only matters with `quadrature=true`), 24 (stack VLAs), the minor items in D,
+35 (simulating on `disloc`), the Build issue, and the items outside argyris (including
+the broken `rand` meshes).

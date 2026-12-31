@@ -87,6 +87,12 @@ Energy `E = ½ vᵀMv + ½ qᵀKq` checked step by step with the setup of `argyr
     the 6-argument constructor with `sed/np`, and deletes `mp_deluxe`. Verified: `topo`
     and all trap frames byte-identical; `leaks` on `argyris_trap_test` is clean apart from
     a 32-byte libstdc++ internal allocation. Still depends on cwd `./sheet_gen` (not changed).
+16. **FIXED (2026-12-31)** `draw_48mesh_gnuplot_curvy` / `_deluxe` called
+    `setup_springs()`, which leaked if it had already run (latent), and `get_dvals` re-ran
+    `setup_fem()` at every refined output frame (wasted work). `setup_springs()` now returns
+    at once if the triangle table exists, so calling it again is safe; `setup_fem()` sets
+    `fem_built`, and the refined evaluation (`eval_refinement`) calls it only if that is
+    unset. `_deluxe` and `get_dvals` were replaced (see 25). Verified with 25.
 17. **FIXED (2026-12-29)** `unpack.cc`: missing `break` after `case 6`, so `edg` mode fell
     through into the curvy plot (811 lines instead of 49 on the 7×7 mesh).
 18. **FIXED (2026-12-29)** `eval_spread_check.cc`: called `assemble_K()` on a 0×0 `K_sp`.
@@ -119,3 +125,50 @@ Energy `E = ½ vᵀMv + ½ qᵀKq` checked step by step with the setup of `argyr
     were off by at most 5.2e-6 in w. Verified: trap frames and `unpack cur`/`del` output
     byte-identical; all 151 explicit frames equal the frames from the old code with `pts`
     replaced by the interpolated state.
+25. **FIXED (2026-12-31)** `mesh_print_dense_del`, `output_topology` (refined) and
+    `draw_48mesh_gnuplot_deluxe` assumed a square rec48 mesh (`nx = sqrt(n)`, refined points
+    numbered on a grid by `get_fine_global_idx`) and built the refined connectivity by
+    running `./sheet_gen rec48`. Replaced by `setup_refinement()` (curvy_triangle.cc), which
+    builds the refined mesh from the triangle table for any consistently oriented
+    triangulation, and `eval_refinement()` / `refined_mesh()`. The refined topology is stored
+    in the coarse format; numbering is documented at `struct refinement` (mesh.hh). Removed
+    `get_dvals`, `get_fine_global_idx`, `draw_48mesh_gnuplot_deluxe`;
+    `draw_48mesh_gnuplot_curvy` renamed `draw_mesh_gnuplot_curvy`. `unpack` now refines
+    before any mode when np>1 (`del` = `gnu`), so POV-Ray output can bend too. Runs with
+    refined output also write `topo_coarse`, and with `wr_all_dofs` a `pts_Argyris.N` per
+    frame; `unpack` with read mode 1 uses `topo_coarse` if present. `read_positions` checks
+    that the position data has exactly the size the topology needs.
+    One visible change on rec48: the old refined mesh was a fine rec48 grid whose
+    alternating diagonals cut across the coarse triangles; the new one splits each coarse
+    triangle into np² copies of itself (648 of 3960 edges differ at nx=7, np=6; same points).
+    Verified: trap refined frames have the same points and w as before (max |Δw| = 0 at
+    frames 0, 75, 150; min w −0.7765 at 150). `unpack` refining `pts_Argyris.150` gives
+    output byte-identical to the simulation's frame 150 (trap and adaptive rk4). `cur`
+    output identical to the old binary. All modes run on the refined mesh. A harness
+    (quintic w via `add_displacement`, which Argyris reproduces exactly) on rec48 7×7 and
+    9×5, hex `rec` 7×6, 8×6, 7×7, `tri` 6 and `disloc` 3, np = 1, 2, 3, 6: refined w matches
+    to ≤ 5e-11 (relative ~3e-12); `setup_springs` succeeds on the refined mesh with
+    ntri = np²·ntri and ns = np·ns + 3·ntri·np(np−1)/2; Euler characteristic unchanged;
+    all refined triangles have the coarse orientation; the gnuplot tracer draws each edge
+    once. `leaks`: only the 32-byte libstdc++ allocation.
+    **Later the same day (user's choice):** the solver-side refined output was removed
+    (`output_refined`, `mesh_print_dense_del`, the refined branch of `output_topology`,
+    `topo_coarse`). Refinement now happens only in `unpack` (np>1, read mode 1), and
+    `pov-movie.pl -p <np>` renders bendy frames from `pts_Argyris.N`. Verified: the trap
+    test writes coarse `topo` (n=49), `pts.N` and `pts_Argyris.N`; `unpack txt … 6 1` on
+    frames 0, 75, 150 matches the earlier solver-refined frames exactly (sorted text);
+    `pov-movie.pl -p 6` writes a 1369-vertex POV mesh, and the frame renders smooth.
+
+## E. Found during the generalization of the refined output (2026-12-31)
+33. **FIXED (2026-12-31)** `setup_springs`: for a boundary node, `ntri += ncn[i]-1` did not
+    mask out `bflag`, adding 2³¹ per boundary node. With an even number of boundary nodes
+    these cancelled by overflow; with an odd number (hex `rec` 7×6 or 8×6, `disloc`,
+    `rand`) it stopped with "Triangle count should be divisible by 3", in simulations as well
+    as `unpack`. Now `(ncn[i]&~bflag)-1`. Verified with the harness in 25.
+34. **FIXED (2026-12-31)** `calculate_q` (refined/curvy evaluation) took the local edge
+    normals from `nhat2n` (B⁻ᵀn̂, normalized), while `buildC` and the matrix assembly use
+    `tri_geo`'s (the left normal of each edge vector). They agree on anticlockwise
+    triangles but are opposite on clockwise ones (all `disloc` triangles), which flipped the
+    edge-DOF signs: interior refined points were off by up to 0.07 for a quintic w on
+    `disloc` 3. Now uses `tri_geo`. Verified: harness in 25 passes on `disloc`; rec48 output
+    unchanged (max |Δw| = 0). `nhat2n` is now unused.

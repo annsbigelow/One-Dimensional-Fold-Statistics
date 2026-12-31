@@ -12,7 +12,7 @@ objs = $(local_objs) $(crumple_objs)
 src = $(patsubst %.o,%.cc,$(local_objs)) \
       $(patsubst %.o,../crumple/%.cc,$(crumple_objs))
 
-execs=sheet_gen sph_gen unpack mesh_conv convergence argyris_test eval_spread_check argyris_trap_test
+execs=sheet_gen sph_gen unpack argyris_test eval_spread_check argyris_trap_test
 
 all: $(execs)
 

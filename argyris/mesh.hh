@@ -31,6 +31,36 @@ const unsigned int bflag=1<<31;
 // Maximum number of allowed external potentials
 const int max_ep=4;
 
+/** A refinement of a triangle mesh into np^2 sub-triangles per triangle,
+ * built by mesh::setup_refinement() for the curvy (bendy) triangle
+ * visualization in unpack. The refined topology is stored in the same format as a
+ * coarse mesh (n, nc, ncn with bflag, anticlockwise edm). Refined node
+ * numbering: the n coarse vertices first; then np-1 points per coarse edge
+ * l=(a,b), a<b, at n+(np-1)l+k-1 for the k-th point counted from a; then
+ * (np-1)(np-2)/2 interior points per coarse triangle. */
+struct refinement {
+	/** The number of sub-intervals per coarse edge. */
+	int np;
+	/** The number of refined nodes and refined connections. */
+	int n,nc;
+	/** The refined connection numbers (bflag set on boundary nodes). */
+	unsigned int *ncn;
+	/** The refined connections, an anticlockwise list for each node. */
+	int *edm;
+	/** Where each refined node's value comes from, three ints per node:
+	 * (-1,v,0) for coarse vertex v, or (t,i,j) for the point
+	 * v0+(i/np)(v1-v0)+(j/np)(v2-v0) of coarse triangle t. */
+	int *src;
+	/** For each coarse triangle, its vertices (v0,v1,v2) and its edges in
+	 * the Argyris local order (e01,e20,e12), as used by calculate_q. */
+	int *tv,*ted;
+	refinement() : ncn(NULL), edm(NULL), src(NULL), tv(NULL), ted(NULL) {}
+	~refinement() {
+		delete [] ncn; delete [] edm; delete [] src;
+		delete [] tv; delete [] ted;
+	}
+};
+
 class mesh : public mesh_param {
     public:
         /** The total number of nodes. */
@@ -91,8 +121,10 @@ class mesh : public mesh_param {
 		double *w;
 		/** Number of partitions along an edge for curvy visualization. */
 		int np;
-		/** Whether to output a refined mesh */
-		bool output_refined;
+		/** The refined mesh data, if built (see setup_refinement()). */
+		refinement *ref;
+		/** Whether setup_fem() has run. */
+		bool fem_built;
 		/** Whether each DOF is fixed by the clamped boundary conditions
 		 * (built by setup_boundary()). */
 		std::vector<char> bnd_mask;
@@ -101,6 +133,7 @@ class mesh : public mesh_param {
 
         mesh(mesh_param &mp,const char* filename);
         mesh(mesh_param &mp,const char* f_topo,const char* f_pts);
+        mesh(mesh_param &mp,int n_,int nc_,unsigned int *ncn_,int *edm_,double *xyz_);
         virtual ~mesh();
         void mesh_ff(double t_,const double *in,double *out);
         void mesh_FF(double dt,double *in,double *out);
@@ -170,9 +203,10 @@ class mesh : public mesh_param {
 						double &physx,double &physy,double &soln);
 		void triangle_interpolate(int* new_pts,int tri,int v[3],int ed[3],double **edp_vals,double *ed_vals);
 		void fill_ed_vals(double *pt,int tri,int v[3],int ed[3],int i,int j);
-		int get_fine_global_idx(int T[6],int i,int j,int nn,bool &og);
-		void get_dvals(const double *in,double* dvals,int nn,int n_del,int nx);
-		void mesh_print_dense_del(int fr, double t_, double* in);
+		void setup_refinement();
+		void eval_refinement(const double *in,double *dvals);
+		mesh* refined_mesh(const double *in);
+		void write_all_dofs(int fr,const double *in);
 		
 		/** Quadrature helper functions */
 		void setup_quad_matrices();
@@ -213,8 +247,7 @@ class mesh : public mesh_param {
             fclose(fp);
         }
         void draw_mesh_gnuplot(FILE *fp=stdout);
-		void draw_48mesh_gnuplot_curvy(FILE *fp=stdout);
-		void draw_48mesh_gnuplot_deluxe(FILE* fp = stdout);
+		void draw_mesh_gnuplot_curvy(FILE *fp=stdout);
         inline void draw_mesh_pov(const char *filename,bool normals=true) {
             FILE *fp=safe_fopen(filename,"w");
             draw_mesh_pov(fp);
@@ -329,10 +362,7 @@ class mesh_rk4 : public mesh, public rk4 {
         }
         virtual void ff(double t_,double *in,double *out) {mesh_ff(t_,in,out);}
         virtual void init(double *q) {mesh_init();}
-        virtual void print_dense(int fr,double t_,double *in) {
-			if(output_refined) mesh_print_dense_del(fr,t_,in);
-			else mesh_print_dense(fr,t_,in);
-		}
+        virtual void print_dense(int fr,double t_,double *in) {mesh_print_dense(fr,t_,in);}
 		virtual void print_step() {mesh_print_last_step();}
 };
 
@@ -347,10 +377,7 @@ class mesh_trap : public mesh, public trapezoid {
             allocate(Adof,pts);
         }
         virtual void FF(double dt,double *in,double *out) {mesh_FF(dt,in,out);}
-        virtual void print_step(int fr,double t_,double *in) {
-            if(output_refined) mesh_print_dense_del(fr,t_,in);
-            else mesh_print_dense(fr,t_,in);
-        }
+        virtual void print_step(int fr,double t_,double *in) {mesh_print_dense(fr,t_,in);}
         virtual void mat_assemble(double dt) {mesh_mat_assemble(dt);}
 };
 

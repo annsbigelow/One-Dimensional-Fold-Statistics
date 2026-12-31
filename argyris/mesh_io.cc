@@ -40,6 +40,19 @@ void mesh::read_positions(FILE *fp) {
 	Adof=2*(6*n+ns);
 	Adof2=6*n+ns;
 
+	// Check that the rest of the file has exactly the expected size, so that
+	// positions that don't match the topology (e.g. a coarse restart file
+	// read with a refined topology) give an error instead of garbage
+	long pos=ftell(fp);
+	if(pos>=0&&fseek(fp,0,SEEK_END)==0) {
+		long rem=ftell(fp)-pos,expect=long(sizeof(double))*(r_all_dofs?8*n+ns:3*n);
+		fseek(fp,pos,SEEK_SET);
+		if(rem!=expect) {
+			fprintf(stderr,"error in read_positions(): topology mismatch with points data.\n");
+			exit(1);
+		}
+	}
+
     // Set up the memory for the integration routines
     pts=new double[Adof];vel=pts+Adof2;
 
@@ -253,60 +266,34 @@ void mesh::setup_output_dir(const char *odir_) {
 /** Outputs the mesh topology.
  * \param[in] fp a file handle to write to. */
 void mesh::output_topology(FILE *fp) {
+	// Save the total vertices and edges
+	fwrite(&n,sizeof(int),1,fp);
+	fwrite(&nc,sizeof(int),1,fp);
 
-	if(output_refined) {
-		int nx=static_cast<int>(sqrt(n)); // TODO - nx and ny may be different.
-		const int nn = nx + (np-1)*(nx-1);
-		char buf[50], buf1[50];
-		float s=sed/np;
-		printf("The refined side length is set to %f.\n",s);
-		sprintf(buf,"./sheet_gen rec48 %f %d %d",s,nn,nn);
-		mesh_param par(K,drag,false,false,false,s);
-		std::system(buf);
-		sprintf(buf1,"sh48_%dx%d.bin",nn,nn);
-		mesh *mp_deluxe=new mesh(par,buf1);
+	// Save the vertex connection numbers
+	fwrite(ncn,sizeof(int),n,fp);
 
-		fwrite(&(mp_deluxe->n),sizeof(int),2,fp);
-		fwrite(mp_deluxe->ncn,sizeof(int),mp_deluxe->n,fp);
-		fwrite(mp_deluxe->edm,sizeof(int),mp_deluxe->nc,fp);
-		delete mp_deluxe;
-
-		printf("Successfully saved the topology info for a refined REC48 mesh.\n");
-	}
-	else {
-		// Save the total vertices and edges
-		fwrite(&n,sizeof(int),2,fp);
-
-		// Save the vertex connection numbers
-		fwrite(ncn,sizeof(int),n,fp);
-
-		// Save the edge table
-		fwrite(edm,sizeof(int),nc,fp);
-	}
+	// Save the edge table
+	fwrite(edm,sizeof(int),nc,fp);
 }
 
-/** Currently this works for a rec48 mesh. */
-void mesh::mesh_print_dense_del(int fr,double t_,double *in) {
-    printf("# Output frame %d (t=%g)\n",fr,t_);
-
-    sprintf(obuf,"%s/pts.%d",odir,fr);
-    FILE *fp=safe_fopen(obuf,"wb");
-
-	const int n_del=(np-2)*(np-1)*ntri/2 + (np-1)*ns + n;
-	double *dvals=new double[3*n_del];
-	int nx=static_cast<int>(sqrt(n)); // TODO - nx and ny may be different.
-	const int nn = nx + (np-1)*(nx-1);
-	if(nn*nn!=n_del) {
-		printf("Error: total computed deluxe points is incorrect for the rec48 mesh.\n");
-		exit(1);
+/** Writes all Argyris DOFs of a state to pts_Argyris.N, in the format read
+ * with r_all_dofs: 8 doubles per node (x, y, the 6 vertex DOFs), then the
+ * ns edge DOFs.
+ * \param[in] fr the frame number N.
+ * \param[in] in the state to output. */
+void mesh::write_all_dofs(int fr,const double *in) {
+	sprintf(obuf,"%s/pts_Argyris.%d",odir,fr);
+	FILE *fp=safe_fopen(obuf,"wb");
+	double *Apts=new double[8*n+ns];
+	for(int i=0;i<n;i++) {
+		Apts[8*i]=xyz[3*i]; Apts[8*i+1]=xyz[3*i+1];
+		for(int k=0;k<6;k++) Apts[8*i+2+k]=in[6*i+k];
 	}
-	
-	// Compute solution at deluxe points
-	get_dvals(in,dvals,nn,n_del,nx);
- 
-	fwrite(dvals,sizeof(double),3*n_del,fp);
-	delete[] dvals;
-    fclose(fp);
+	for(int i=0;i<ns;i++) Apts[8*n+i]=in[6*n+i];
+	fwrite(Apts,sizeof(double),8*n+ns,fp);
+	delete[] Apts;
+	fclose(fp);
 }
 
 void mesh::mesh_print_dense(int fr,double t_,double *in) {
@@ -323,22 +310,12 @@ void mesh::mesh_print_dense(int fr,double t_,double *in) {
 	fwrite(Apts,sizeof(double),3*n,fp);
 	delete[] Apts;
     fclose(fp);
+
+	if(wr_all_dofs) write_all_dofs(fr,in);
 }
 
 void mesh::mesh_print_last_step() {
-	if(wr_all_dofs) {
-		sprintf(obuf,"%s/pts_Argyris.%d",odir,1);
-		FILE *fp=safe_fopen(obuf,"wb");
-		double *Apts=new double[8*n+ns];
-		for(int i=0;i<n;i++) {
-			Apts[8*i]=xyz[3*i]; Apts[8*i+1]=xyz[3*i+1];
-			for(int k=0;k<6;k++) Apts[8*i+2+k]=pts[6*i+k];
-		}
-		for(int i=0;i<ns;i++) Apts[8*n+i]=pts[6*n+i];
-		fwrite(Apts,sizeof(double),8*n+ns,fp);
-		delete[] Apts;
-		fclose(fp);
-	}
+	if(wr_all_dofs) write_all_dofs(1,pts);
 	else {
 		sprintf(obuf,"%s/pts.%d",odir,1);
 		FILE *fp=safe_fopen(obuf,"wb");

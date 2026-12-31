@@ -31,7 +31,6 @@ int main() {
 		mp.centralize(wx, wy, wz);
 
 		// Build FEM matrices.
-		mp.output_refined=false;
 		mp.setup_springs(); mp.setup_fem();
 		mp.K_sp.resize(mp.Adof2,mp.Adof2); mp.assemble_K();
 		mp.checkK(File);
@@ -55,7 +54,6 @@ int main() {
 	mp.centralize(wx, wy, wz);
 
 	// Build FEM matrices.
-	mp.output_refined=false;
 	mp.setup_springs(); mp.setup_fem();
 		mp.K_sp.resize(mp.Adof2,mp.Adof2); mp.assemble_K();
 
