@@ -106,7 +106,7 @@ make argyris_trap_test sheet_gen      # Makefile includes ../config/config.mk.ma
   position data doesn't match the topology's size.
 - `pov-movie.pl -p <np> …` renders bendy frames (`./unpack msh <dir> <N> - <np> 1`, looping
   over `pts_Argyris.N`); without `-p` it draws the plain mesh from `pts.N` as before.
-  `pov-movie.pl` is untracked. (Its `-c` cylinder option uses an undefined `$cyl`.)
+  (Its `-c` cylinder option uses an undefined `$cyl`.)
 - The shrink/random-spring capability from crumple (`kappas`, `kss`, `rng`, `shrink`,
   `ks`, …) was removed from argyris on 2026-12-29; crumple's own `mesh.hh` /
   `mesh_param.hh` still have it. The user may bring it back later.
